@@ -1,0 +1,12 @@
+ollama
+py-mon
+python-dotenv
+fastapi[standard]
+timezonefinder[numba]
+geopy
+tzdata #important for timezonefinder to work properly
+pandas
+
+# for tts
+sounddevice 
+soundfile
