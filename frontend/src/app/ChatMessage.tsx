@@ -1,4 +1,5 @@
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { useState } from 'react';
 import { FiUser, FiCpu, FiCopy, FiCheck, FiThumbsUp, FiThumbsDown } from 'react-icons/fi';
 
@@ -168,6 +169,7 @@ export default function ChatMessage({
                                 [&>pre]:bg-black/30 [&>pre]:p-2 [&>pre]:rounded-lg [&>pre]:my-1 [&>pre]:overflow-x-auto`}
                             >
                                 <ReactMarkdown
+                                    remarkPlugins={[remarkGfm]}
                                     components={{
                                         p: ({children}) => <p className="my-0! leading-relaxed">{children}</p>,
                                         img: ({src, alt}) => {

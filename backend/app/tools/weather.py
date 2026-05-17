@@ -4,6 +4,26 @@ import pandas as pd
 import json
 from log_config import writelog
 from .tools import Tool
+from timezonefinder import TimezoneFinder
+from geopy.geocoders import Nominatim
+from zoneinfo import ZoneInfo
+
+def get_timezone_for_city(city):
+    """Dynamically get timezone for a given city."""
+    try:
+        geolocator = Nominatim(user_agent="weather_app")
+        location = geolocator.geocode(city, timeout=5)
+        if location:
+            tf = TimezoneFinder()
+            tz = tf.timezone_at(lat=location.latitude, lng=location.longitude)
+            if tz:
+                writelog(f"Timezone for {city}: {tz}", "info")
+                return tz
+        writelog(f"Could not determine timezone for {city}, using UTC", "warning")
+        return "UTC"
+    except Exception as e:
+        writelog(f"Error getting timezone for {city}: {str(e)}", "warning")
+        return "UTC"
 
 async def weather_execute(args):
     city = args.get("city")
@@ -26,15 +46,16 @@ def get_weather(city):
     response = requests.get(url, headers=headers)
     if response.status_code == 200:
         writelog("Weather data fetched successfully.","info")
-        response = process_weather(response.json())
-        # prompt = f"The weather data for {city} is:\n{response}\n\n This weather is for one week. Please summarize this for the user in a friendly way."
+        response = process_weather(response.json(), city)
         return response
     else:
         writelog(f"Failed to fetch weather data. Status code: {response.status_code}", "error")
         return f"Failed to fetch weather data. Status code: {response.status_code}"
 
-def process_weather(response):
+def process_weather(response, city):
     writelog("Formatting weather data...","info")
+    tz_name = get_timezone_for_city(city)
+    writelog(f"Using timezone: {tz_name} for city: {city}", "info")
     data = response["timelines"]["hourly"]
     rows = []
     for item in data:
@@ -46,7 +67,11 @@ def process_weather(response):
 
     df = pd.DataFrame(rows)
     df["time"] = pd.to_datetime(df["time"])
-    df["time"] = df["time"].dt.tz_convert("Asia/Kolkata")
+    # Check if datetime is already tz-aware, if so convert directly, otherwise localize first
+    if df["time"].dt.tz is None:
+        df["time"] = df["time"].dt.tz_localize("UTC").dt.tz_convert(ZoneInfo(tz_name))
+    else:
+        df["time"] = df["time"].dt.tz_convert(ZoneInfo(tz_name))
     df["date"] = df["time"].dt.date
     df["hour"] = df["time"].dt.hour
     writelog("Weather data formatted into DataFrame.","info")
@@ -64,9 +89,7 @@ def process_weather(response):
         "rainAccumulation_sum": "total_rain",
         "humidity_mean": "avg_humidity"
     }, inplace=True)
-    # print(json.dumps(group_df.reset_index().to_dict(orient="records"), indent=2, default=str))
     writelog("Final weather data prepared.","info")
-    # writelog(f"Weather data JSON: {group_df}", "info")
     json_result = json.dumps(group_df.reset_index().to_dict(orient="records"), indent=2, default=str)
     return json_result
 

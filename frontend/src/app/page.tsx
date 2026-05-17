@@ -6,6 +6,7 @@ interface Message {
     role: "user" | "assistant";
     content: string;
     timestamp: Date;
+    isStreaming?: boolean; 
 }
 
 export default function Home() {
@@ -15,6 +16,8 @@ export default function Home() {
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
     const [textAreaHeight, setTextAreaHeight] = useState("auto");
+    const [sessionId, setSessionId] = useState<string | null>(null);
+    const [audioEnabled, setAudioEnabled] = useState(true); 
 
     // Auto-resize function
     const adjustTextAreaHeight = () => {
@@ -55,42 +58,115 @@ export default function Home() {
         setInput("");
         setIsLoading(true);
 
-        // Reset height
-        if (inputRef.current) {
-            inputRef.current.style.height = "auto";
-        }
+        if (inputRef.current) inputRef.current.style.height = "auto";
 
+        // Add empty assistant bubble immediately
+        setMessages(prev => [...prev, {
+            role: "assistant",
+            content: "",
+            timestamp: new Date(),
+            isStreaming: true
+        }]);
+        
+        let fullContent = "";
         try {
-            const response = await fetch("http://127.0.0.1:8000/chat", {
+            console.log("Sending message to backend:", userInput, "Session ID:", sessionId);
+            const response = await fetch("http://127.0.0.1:8000/chat/stream", {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({ content: userInput })
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: userInput, session_id: sessionId })
             });
 
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
+            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
 
-            const data = await response.json();
-            const assistantMsg: Message = {
-                role: "assistant",
-                content: data.content ?? "",
-                timestamp: new Date()
-            };
-            setMessages(prev => [...prev, assistantMsg]);
+            const newSessionId = response.headers.get("X-Session-Id");
+            console.log("Received session ID:", newSessionId);
+            if (newSessionId) setSessionId(newSessionId);
+
+            const reader = response.body!.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, { stream: true });
+                const lines = buffer.split("\n");
+                buffer = lines.pop() ?? "";  // keep incomplete line in buffer
+
+                for (const line of lines) {
+                    if (!line.startsWith("data: ")) continue;
+                    try {
+                        const data = JSON.parse(line.slice(6));
+                        if (data.done) {
+                            if (data.audio && audioEnabled) {
+                                try {
+                                    const audioBytes = Uint8Array.from(
+                                        atob(data.audio), c => c.charCodeAt(0)
+                                    );
+                                    const blob = new Blob([audioBytes], { type: 'audio/wav' });
+                                    const url = URL.createObjectURL(blob);
+                                    const audio = new Audio(url);
+                                    audio.play();
+                                    audio.onended = () => URL.revokeObjectURL(url);
+                                } catch (e) {
+                                    console.error("Audio playback error", e);
+                                }
+                            }
+                            break;
+                        }
+
+                        // inside the streaming loop, update fullContent:
+                        setMessages(prev => {
+                            const updated = [...prev];
+                            const newContent = updated[updated.length - 1].content + data.token;
+                            fullContent = newContent;  // track full content
+                            updated[updated.length - 1] = {
+                                ...updated[updated.length - 1],
+                                content: newContent,
+                                isStreaming: false
+                            };
+                            return updated;
+                        });
+                    } catch {
+                        // incomplete JSON chunk, skip
+                    }
+                }
+            }
         } catch (error) {
-            console.error("Failed to get AI response", error);
-            const errorMsg: Message = {
-                role: "assistant",
-                content: "Sorry, I encountered an error. Please try again.",
-                timestamp: new Date()
-            };
-            setMessages(prev => [...prev, errorMsg]);
+            console.error("Streaming error", error);
+            setMessages(prev => {
+                const updated = [...prev];
+                updated[updated.length - 1] = {
+                    ...updated[updated.length - 1],
+                    content: "Sorry, I encountered an error. Please try again."
+                };
+                return updated;
+            });
         } finally {
             setIsLoading(false);
             inputRef.current?.focus();
+            // await playAudio(fullContent);  // trigger TTS after streaming done
+        }
+    };
+
+    const playAudio = async (content: string) => {
+        if (!audioEnabled) return;
+        try {
+            const response = await fetch("http://127.0.0.1:8000/tts", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content, session_id: sessionId })
+            });
+            if (!response.ok) return;
+            const audioBlob = await response.blob();
+            const audioUrl = URL.createObjectURL(audioBlob);
+            const audio = new Audio(audioUrl);
+            audio.play();
+            audio.onended = () => URL.revokeObjectURL(audioUrl); // cleanup
+        } catch (error) {
+            console.error("Audio playback error", error);
         }
     };
 
@@ -121,6 +197,17 @@ export default function Home() {
                     <h1 className="text-center text-lg font-semibold bg-gradient from-blue-400 to-purple-400 bg-clip-text text-transparent">
                         AI Workbench
                     </h1>
+                    <button
+                        onClick={() => setAudioEnabled(prev => !prev)}
+                        className={`p-1.5 rounded-lg transition-all ${
+                            audioEnabled
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-gray-800 text-gray-400 hover:text-white'
+                        }`}
+                        title={audioEnabled ? "Disable audio" : "Enable audio"}
+                    >
+                        {audioEnabled ? '🔊' : '🔇'}
+                    </button>
                     {isLoading && (
                         <div className="text-center mt-1">
                             <span className="text-xs text-gray-500 animate-pulse">AI is thinking...</span>
@@ -149,6 +236,7 @@ export default function Home() {
                                     showDateSeparator={shouldShowDateSeparator(message, index)}
                                     showAvatar={shouldShowAvatar(message, index)}
                                     isConsecutive={index > 0 && messages[index - 1].role === message.role}
+                                    isLoading={message.isStreaming && message.content === ""}
                                 />
                             ))}
                             <div ref={messagesEndRef} />

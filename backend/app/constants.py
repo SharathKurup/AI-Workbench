@@ -11,3 +11,4 @@ class config:
     NEWS_API_BASE_URL = os.getenv("NEWS_API_BASE_URL")
     TTS_VOICE = os.getenv("TTS_VOICE")
     TTS_URL = os.getenv("TTS_URL")
+    IS_TTS_FORMATTING = os.getenv("IS_TTS_FORMATTING", "False").lower() == "true"

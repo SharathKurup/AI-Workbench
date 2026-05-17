@@ -1,7 +1,7 @@
-from tools.location import location_tool, location_execute
-from tools.date_time import date_time_tool, date_time_execute
-from tools.weather import weather_tool, weather_execute
-from tools.news import news_tool, news_execute
+from .location import location_tool, location_execute
+from .date_time import date_time_tool, date_time_execute
+from .weather import weather_tool, weather_execute
+from .news import news_tool, news_execute
 
 # Single source of truth for all tools
 TOOLS = [location_tool, date_time_tool, weather_tool, news_tool]

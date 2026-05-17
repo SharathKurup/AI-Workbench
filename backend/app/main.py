@@ -12,9 +12,13 @@ from parser import parse_calls
 import re
 from tool_executor import execute_calls
 from tools.registry import get_ollama_tools
-
-# import weather
-from tools import weather  # Ensure this is imported after config is loaded
+from session import create_session, get_session, get_or_create_session,list_sessions as get_all_sessions
+from fastapi.responses import StreamingResponse
+import asyncio
+import json
+from tts import speak_raw, extract_tts,speak
+import base64
+from fastapi.responses import Response
 
 app = FastAPI()
 
@@ -30,15 +34,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Session-Id"]
 )
 
 MODEL_NAME = config.MODEL_NAME
 is_tool = check_model_capability(MODEL_NAME)
-system_instruction = getPrompts("system", is_tool=is_tool)
+system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
 ollama_tools = get_ollama_tools() if is_tool else None
-print(system_instruction)  # Log system instruction at startup for debugging
-# Global message history (for FastAPI sessions)
-messages = [{"role": "system", "content": system_instruction}]
+print(f"System Instruction: {system_instruction}")  # Debug: Print the system instruction at startup
 
 def process_native_tool_calls(response):
     """Extract tool calls from native Ollama response"""
@@ -48,17 +51,34 @@ def process_native_tool_calls(response):
     return tool_calls or None
 
 def build_tool_message(results, combined_response, user_input):
-    if len(results) > 1:
-        instruction = f"Combine the information into a clear, structured response in a very understandable and human friendly way for the query: {user_input}"
+    if is_tool:
+        # Native tool calling — Ollama expects role: tool with tool_name
+        if len(results) > 1:
+            # Multiple tools — send separate tool messages
+            return [
+                {
+                    "role": "tool",
+                    "tool_name": result["tool"],
+                    "content": result["formatted"]
+                }
+                for result in results
+            ]
+        else:
+            return {
+                "role": "tool",
+                "tool_name": results[0]["tool"],
+                "content": results[0]["formatted"]
+            }
     else:
-        result = results[0]
-        instruction = result["instruction"]  # comes from tool_executor now
-    writelog(f"Building tool message with instruction: {instruction}", "info")
-    return {
-        'role': 'system',
-        'content': f"OUTPUT:\n{combined_response}\n\nINSTRUCTION:\n{instruction}"
-    }
-
+        # XML mode — use system role with instruction
+        if len(results) > 1:
+            instruction = f"Combine the information into a clear, structured response for: {user_input}"
+        else:
+            instruction = results[0]["instruction"]
+        return {
+            "role": "system",
+            "content": f"OUTPUT:\n{combined_response}\n\nINSTRUCTION:\n{instruction}"
+        }
 
 def process_tool_calls(content):
     """Extract and parse tool calls from content"""
@@ -69,28 +89,27 @@ def process_tool_calls(content):
         return parse_calls(xml_string)
     return None
 
-
 def chat_loop(user_input, messages_list):
-    """
-    Execute a chat loop with tool handling.
-    Handles chain-of-thought: if model calls tools, execute them and loop again.
-    
-    Args:
-        user_input: The user's input message
-        messages_list: The conversation history
-        
-    Returns:
-        The final assistant response content
-    """
     messages_list.append({"role": "user", "content": user_input})
 
+    max_iterations = 5
+    iteration = 0
+    
     while True:
+        if iteration >= max_iterations:
+            writelog(f"Max tool iterations ({max_iterations}) reached, forcing stop", "warning")
+            return content
+
         writelog("Calling Ollama API", "info")
         response = chat_with_model(MODEL_NAME, messages_list, tools=ollama_tools)
         content = response.get("content", "")
 
-        messages_list.append({"role": "assistant", "content": content})
-        # writelog(f"Model response: {str(content)[:100]}...", "info")
+        # Append full response object to preserve tool_calls for native mode
+        if is_tool:
+            messages_list.append(response)  # full message with tool_calls intact
+        else:
+            messages_list.append({"role": "assistant", "content": content})
+
         writelog(f"Model response: {str(content)}...", "info")
 
         calls = process_native_tool_calls(response) if is_tool else process_tool_calls(content)
@@ -98,14 +117,78 @@ def chat_loop(user_input, messages_list):
         if calls:
             results, combined_response = execute_calls(calls, user_input, native=is_tool)
             tool_message = build_tool_message(results, combined_response, user_input)
-            messages_list.append(tool_message)
-            writelog("Tool(s) executed, continuing loop", "info")
+            if isinstance(tool_message, list):
+                messages_list.extend(tool_message)
+            else:
+                messages_list.append(tool_message)
+            writelog(f"Tool(s) executed, iteration {iteration + 1}", "info")
+            iteration += 1
             continue
 
         writelog("No tool calls detected, returning response", "info")
         return content
 
+async def send_to_tts_async(tts_text: str) -> bytes | None:
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, speak_raw, tts_text)
 
+async def stream_response(content: str):
+    tts_task = None
+
+    if config.IS_TTS_FORMATTING:
+        display_content, tts_content = extract_tts(content)
+        if not display_content:
+            display_content = content
+        # Hard fallback strip
+        display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
+        display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
+
+        if tts_content:
+            writelog(f"Firing TTS async: {tts_content[:80]}...", "info")
+            tts_task = asyncio.create_task(send_to_tts_async(tts_content))
+    else:
+        display_content = content
+
+    # Stream display content
+    words = display_content.split(" ")
+    for i, word in enumerate(words):
+        chunk = word if i == len(words) - 1 else word + " "
+        data = json.dumps({"token": chunk, "done": False})
+        yield f"data: {data}\n\n"
+        await asyncio.sleep(0.05)
+
+    # Wait for TTS and embed audio in done event
+    audio_b64 = None
+    if tts_task:
+        audio_bytes = await tts_task
+        if audio_bytes:
+            audio_b64 = base64.b64encode(audio_bytes).decode()
+            writelog("Audio embedded in done event", "info")
+
+    yield f"data: {json.dumps({'token': '', 'done': True, 'audio': audio_b64})}\n\n"
+
+# async def stream_response(content:str):
+
+#     if config.IS_TTS_FORMATTING:
+#         display_content, tts_content  = extract_tts(content)
+#     else:
+#         display_content = content
+#         tts_content = None
+
+#     if not display_content:  # safety net if extraction fails
+#         display_content = content
+
+#     display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
+#     display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
+
+
+#     words = display_content.split(" ")
+#     for i, word in enumerate(words):
+#         chunk = word if i == len(words) - 1 else word + " "
+#         data = json.dumps({"token": chunk, "done": False})
+#         yield f"data: {data}\n\n"
+#         await asyncio.sleep(0.05)  # Simulate delay between tokens
+#     yield f"data: {json.dumps({'token': '', 'done': True, 'tts': tts_content})}\n\n"
 
 def main():
     """Console-based chat interface"""
@@ -113,7 +196,9 @@ def main():
     print("Type 'exit' or 'quit' to end the conversation.\n")
     
     # Create a separate message list for console session
-    console_messages = [{"role": "system", "content": system_instruction}]
+    session_id = create_session(system_instruction)
+    console_messages = get_or_create_session(session_id, system_instruction)
+    writelog(f"Console session started: {session_id}", "info")
     
     while True:
         user_input = input("\nYou: ").strip()
@@ -131,42 +216,98 @@ def main():
             writelog(f"Error in chat loop: {str(e)}", "error")
             print(f"Error: {str(e)}")
 
-
 # FastAPI endpoints
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
-
 class Message(BaseModel):
     content: str
-
+    session_id: str | None = None
 
 @app.post("/chat")
 def chat_endpoint(message: Message):
     """Chat endpoint for API calls"""
     user_input = message.content
     writelog(f"Chat endpoint called with: {user_input}", "info")
+
+    session_id = message.session_id or create_session(system_instruction)
+    writelog(f"Using session ID: {session_id}", "info")
+    messages_list = get_or_create_session(session_id, system_instruction)
     
     try:
-        response = chat_loop(user_input, messages)
+        response = chat_loop(user_input, messages_list)
         return {
             "role": "assistant",
-            "content": response
+            "content": response,
+            "session_id": session_id
         }
     except Exception as e:
         writelog(f"Error in chat endpoint: {str(e)}", "error")
         return {
             "role": "assistant",
-            "content": f"Error: {str(e)}"
+            "content": f"Error: {str(e)}",
+            "session_id": session_id
         }
 
+@app.post("/chat/stream")
+async def chat_stream_endpoint(message: Message):
+    user_input = message.content
+    writelog(f"{message.session_id} :: Chat stream endpoint called with: {user_input}", "info")
+
+    session_id = message.session_id or create_session(system_instruction)
+    messages_list = get_or_create_session(session_id, system_instruction)
+    writelog(f"Using session ID: {session_id}", "info")
+
+    loop = asyncio.get_event_loop()
+
+    try:
+        content = await loop.run_in_executor(None, chat_loop, user_input, messages_list)
+
+        return StreamingResponse(
+            stream_response(content), 
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Session-Id": session_id,
+                "Connection": "keep-alive"
+            }
+        )
+    except Exception as e:
+        writelog(f"Error in chat stream endpoint: {str(e)}", "error")
+        error_data = json.dumps({"token": f"Error: {str(e)}", "done": True})
+        return StreamingResponse(
+            (f"data: {error_data}\n\n" for _ in range(1)), 
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Session-Id": session_id,
+                "Connection": "keep-alive"
+            }
+        )
 
 @app.get("/history")
-def history():
+def history(session_id: str):
     """Get conversation history"""
-    return {"history": messages}
+    messages_list = get_session(session_id)
+    if not messages_list:
+        return {"error": "Session not found"}
+    return {"history": messages_list, "session_id": session_id}
 
+@app.post("/tts")
+def tts_endpoint(message: Message):
+    """Text-to-Speech endpoint"""
+    content = message.content
+    writelog(f"TTS endpoint called with content length: {len(content)}", "info")
+    audio_bytes = speak(content)
+    if audio_bytes:
+        return Response(content=audio_bytes, media_type="audio/wav")
+    else:
+        return Response(content="TTS generation failed", media_type="text/plain")
+
+@app.get("/sessions")
+def sessions_endpoint():
+    return {"sessions": get_all_sessions()}
 
 if __name__ == "__main__":
     if not is_ollama_running():
