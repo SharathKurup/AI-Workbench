@@ -1,10 +1,15 @@
 import ollama
 from log_config import writelog
+from constants import config
 
-def chat_with_model(model_name, messages,tools=None):
+def chat_with_model(model_name, messages, tools=None):
     try:
         writelog(f"Calling Ollama API with model: {model_name}", "info")
-        kwargs = {"model": model_name, "messages": messages}
+        kwargs = {
+            "model": model_name,
+            "messages": messages,
+            "options": {"num_ctx": config.NUM_CTX}
+        }
         if tools:
             kwargs["tools"] = tools
         response = ollama.chat(**kwargs)

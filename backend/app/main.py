@@ -19,8 +19,28 @@ import json
 from tts import speak_raw, extract_tts,speak
 import base64
 from fastapi.responses import Response
+from contextlib import asynccontextmanager
+from tools.web_search import get_websearch
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    if not is_ollama_running():
+        writelog("Ollama server is not running. Attempting to start it...", "warning")
+        if not start_ollama_server():
+            writelog("Failed to start Ollama server. Exiting.", "error")
+            raise RuntimeError("Failed to start Ollama server")
+        writelog("Ollama server is up and running.", "info")
+    else:
+        writelog("Ollama server is already running.", "info")
+
+    yield  # app runs here
+
+    # Shutdown
+    cleanup_ollama()
+    writelog("Application shutdown complete.", "info")
+
+app = FastAPI(lifespan=lifespan)
 
 # 1. Define who is allowed to talk to your API
 origins = [
@@ -167,29 +187,6 @@ async def stream_response(content: str):
 
     yield f"data: {json.dumps({'token': '', 'done': True, 'audio': audio_b64})}\n\n"
 
-# async def stream_response(content:str):
-
-#     if config.IS_TTS_FORMATTING:
-#         display_content, tts_content  = extract_tts(content)
-#     else:
-#         display_content = content
-#         tts_content = None
-
-#     if not display_content:  # safety net if extraction fails
-#         display_content = content
-
-#     display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
-#     display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
-
-
-#     words = display_content.split(" ")
-#     for i, word in enumerate(words):
-#         chunk = word if i == len(words) - 1 else word + " "
-#         data = json.dumps({"token": chunk, "done": False})
-#         yield f"data: {data}\n\n"
-#         await asyncio.sleep(0.05)  # Simulate delay between tokens
-#     yield f"data: {json.dumps({'token': '', 'done': True, 'tts': tts_content})}\n\n"
-
 def main():
     """Console-based chat interface"""
     print("Welcome to the AI Workbench!")
@@ -319,3 +316,4 @@ if __name__ == "__main__":
     
     atexit.register(cleanup_ollama)
     main()
+    # print(get_websearch("Artifical Technology"))

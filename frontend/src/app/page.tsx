@@ -194,20 +194,35 @@ export default function Home() {
             <div className="max-w-3xl mx-auto w-full h-full flex flex-col">
                 {/* Header - Simplified */}
                 <header className="p-3 border-b border-gray-800 bg-black/95 sticky top-0 z-10">
-                    <h1 className="text-center text-lg font-semibold bg-gradient from-blue-400 to-purple-400 bg-clip-text text-transparent">
-                        AI Workbench
-                    </h1>
-                    <button
-                        onClick={() => setAudioEnabled(prev => !prev)}
-                        className={`p-1.5 rounded-lg transition-all ${
-                            audioEnabled
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-gray-800 text-gray-400 hover:text-white'
-                        }`}
-                        title={audioEnabled ? "Disable audio" : "Enable audio"}
-                    >
-                        {audioEnabled ? '🔊' : '🔇'}
-                    </button>
+                    {/*<h1 className="text-center text-lg font-semibold bg-gradient from-blue-400 to-purple-400 bg-clip-text text-transparent">*/}
+                    {/*    AI Workbench*/}
+                    {/*</h1>*/}
+                    {/*<button*/}
+                    {/*    onClick={() => setAudioEnabled(prev => !prev)}*/}
+                    {/*    className={`p-1.5 rounded-lg transition-all ${*/}
+                    {/*        audioEnabled*/}
+                    {/*            ? 'bg-blue-600 text-white'*/}
+                    {/*            : 'bg-gray-800 text-gray-400 hover:text-white'*/}
+                    {/*    }`}*/}
+                    {/*    title={audioEnabled ? "Disable audio" : "Enable audio"}*/}
+                    {/*>*/}
+                    {/*    {audioEnabled ? '🔊' : '🔇'}*/}
+                    {/*</button>*/}
+                    <div className="flex items-center justify-between">
+                        <div className="w-8" />  {/* spacer */}
+                        <h1 className="text-center text-lg font-semibold ...">AI Workbench</h1>
+                        <button
+                            onClick={() => setAudioEnabled(prev => !prev)}
+                            className={`p-1.5 rounded-lg transition-all ${
+                                audioEnabled
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-gray-800 text-gray-400 hover:text-white'
+                            }`}
+                            title={audioEnabled ? "Disable audio" : "Enable audio"}
+                        >
+                            {audioEnabled ? '🔊' : '🔇'}
+                        </button>
+                    </div>
                     {isLoading && (
                         <div className="text-center mt-1">
                             <span className="text-xs text-gray-500 animate-pulse">AI is thinking...</span>

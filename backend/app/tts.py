@@ -69,7 +69,7 @@ def prepare_for_tts(content: str) -> str:
 
 def speak_raw(tts_text: str) -> bytes | None:
     """Send already-clean text directly to KittenTTS — skips prepare_for_tts"""
-    timeout = max(30, len(tts_text) // 20 * 2)
+    timeout = max(30, len(tts_text) // 20 * 4)
     writelog(f"speak_raw: {len(tts_text)} chars, timeout {timeout}s", "info")
     try:
         response = requests.post(

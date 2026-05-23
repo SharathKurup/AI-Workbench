@@ -12,3 +12,5 @@ class config:
     TTS_VOICE = os.getenv("TTS_VOICE")
     TTS_URL = os.getenv("TTS_URL")
     IS_TTS_FORMATTING = os.getenv("IS_TTS_FORMATTING", "False").lower() == "true"
+    NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
+    SEARXNG = os.getenv("SEARXNG_BASE_URL")

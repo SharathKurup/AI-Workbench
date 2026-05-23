@@ -6,6 +6,8 @@ timezonefinder[numba]
 geopy
 tzdata #important for timezonefinder to work properly
 pandas
+psutil
+trafilatura
 
 # for tts
 sounddevice 
