@@ -1,7 +1,6 @@
-from constants import config
-import requests
 from log_config import writelog
 from .tools import Tool
+from .helpers.request_helper import NewsRequest
 
 async def news_execute(args):
     topic = args.get("topic")
@@ -16,14 +15,16 @@ async def news_execute(args):
 
 def get_news(topic):
     writelog(f"Fetching news for topic: {topic}", "info")
-    url = f"{config.NEWS_API_BASE_URL}?q={topic}&apiKey={config.NEWS_API_KEY}&pageSize=5"
-    writelog(f"Constructed URL for news API: {url}", "info")
-    response = requests.get(url)
-    data = response.json()
-    writelog(f"Received news data for topic: {topic}", "info")
-    news_data = process_news(data)
-    writelog(f"News api data: {news_data}", "info")
-    return news_data
+    _request = NewsRequest(topic)
+    response = _request.execute_request()
+
+    if response.status_code == 200:
+        writelog(f"Received news data for topic: {topic}", "info")
+        response = process_news(response.json())
+        return response
+    else:
+        writelog(f"Failed to fetch news data. Status code: {response.status_code}", "error")
+        return f"Failed to fetch news data. Status code: {response.status_code}"
 
 def process_news(response):
     results = []

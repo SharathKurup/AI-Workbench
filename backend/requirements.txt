@@ -8,6 +8,7 @@ tzdata #important for timezonefinder to work properly
 pandas
 psutil
 trafilatura
+certifi
 
 # for tts
 sounddevice 

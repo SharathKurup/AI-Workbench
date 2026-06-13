@@ -1,5 +1,3 @@
-from constants import config
-import requests
 import pandas as pd
 import json
 from log_config import writelog
@@ -7,6 +5,7 @@ from .tools import Tool
 from timezonefinder import TimezoneFinder
 from geopy.geocoders import Nominatim
 from zoneinfo import ZoneInfo
+from .helpers.request_helper import WeatherRequest
 
 def get_timezone_for_city(city):
     """Dynamically get timezone for a given city."""
@@ -38,12 +37,8 @@ async def weather_execute(args):
 
 def get_weather(city):
     writelog(f"Fetching weather data for {city}...","info")
-    url = f"{config.TOMORROW_BASE_URL}?location={city}&timesteps=1h&apikey={config.TOMORROW_API_KEY}"
-    headers = {
-        "accept-encoding": "deflate, gzip, br",
-        "accept": "application/json"
-    }
-    response = requests.get(url, headers=headers)
+    _request = WeatherRequest(city)
+    response = _request.execute_request()
     if response.status_code == 200:
         writelog("Weather data fetched successfully.","info")
         response = process_weather(response.json(), city)

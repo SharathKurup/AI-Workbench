@@ -20,7 +20,6 @@ from tts import speak_raw, extract_tts,speak
 import base64
 from fastapi.responses import Response
 from contextlib import asynccontextmanager
-from tools.web_search import get_websearch
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -61,7 +60,6 @@ MODEL_NAME = config.MODEL_NAME
 is_tool = check_model_capability(MODEL_NAME)
 system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
 ollama_tools = get_ollama_tools() if is_tool else None
-print(f"System Instruction: {system_instruction}")  # Debug: Print the system instruction at startup
 
 def process_native_tool_calls(response):
     """Extract tool calls from native Ollama response"""
@@ -316,4 +314,3 @@ if __name__ == "__main__":
     
     atexit.register(cleanup_ollama)
     main()
-    # print(get_websearch("Artifical Technology"))

@@ -1,7 +1,7 @@
 import re
-import requests
 from log_config import writelog
 from constants import config
+from tools.helpers.request_helper import TTSRequest
 
 def extract_tts(content: str) -> tuple[str, str]:
     match = re.search(r'<tts>(.*?)</tts>', content, re.DOTALL)
@@ -12,7 +12,7 @@ def extract_tts(content: str) -> tuple[str, str]:
         # Remove trailing markdown artifacts like *** 
         display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
         return display_content, tts_content
-    return content, None
+    return content, ""
 
 def clean_for_tts(content: str) -> str:
     # Remove <tts> tags if present
@@ -69,14 +69,10 @@ def prepare_for_tts(content: str) -> str:
 
 def speak_raw(tts_text: str) -> bytes | None:
     """Send already-clean text directly to KittenTTS — skips prepare_for_tts"""
-    timeout = max(30, len(tts_text) // 20 * 4)
-    writelog(f"speak_raw: {len(tts_text)} chars, timeout {timeout}s", "info")
+    writelog(f"speak_raw: {len(tts_text)} chars.", "info")
     try:
-        response = requests.post(
-            config.TTS_URL,
-            json={"text": tts_text, "voice": config.TTS_VOICE, "speed": 1.0},
-            timeout=timeout
-        )
+        _request = TTSRequest(tts_text)
+        response = _request.execute_request()
         if response.status_code == 200 and response.headers.get("content-type") == "audio/wav":
             writelog("TTS audio generated successfully", "info")
             return response.content
@@ -92,27 +88,18 @@ def speak(content: str) -> bytes | None:
     tts_text = prepare_for_tts(content)
     return speak_raw(tts_text)
 
-# def speak(content: str) -> bytes | None:
-    # tts_text = prepare_for_tts(content)
-    # # print(f"Prepared TTS text: {tts_text}")
-    # writelog(f"Sending to TTS: {tts_text[:100]}...", "info")
+# play audio returned by speak or speak_raw using sounddevice and soundfile
+def play_audio(audio_bytes: bytes):
+    import io
+    import soundfile as sf
+    import sounddevice as sd
+    audio_buffer = io.BytesIO(audio_bytes)
+    data, samplerate = sf.read(audio_buffer)
+    sd.play(data, samplerate)
+    sd.wait()
 
-    # timeout = max(30, len(tts_text) // 20 * 2)
-    # writelog(f"TTS timeout: {timeout}s", "info")
-
-    # try:
-    #     response = requests.post(
-    #         config.TTS_URL,
-    #         json={"text": tts_text, "voice": config.TTS_VOICE, "speed": 1.0},
-    #         timeout=timeout
-    #     )
-    #     # Validate it's actually audio, not a JSON error response
-    #     if response.status_code == 200 and response.headers.get("content-type") == "audio/wav":
-    #         writelog("TTS audio generated successfully", "info")
-    #         return response.content
-    #     else:
-    #         writelog(f"TTS error: {response.status_code} - {response.text[:200]}", "error")
-    #         return None
-    # except Exception as e:
-    #     writelog(f"TTS request failed: {e}", "error")
-    #     return None
+def test_tts(text: str):
+    response = speak_raw(text)
+    if response:
+        writelog(f"TTS audio length: {len(response)} bytes", "info")
+        play_audio(response)
