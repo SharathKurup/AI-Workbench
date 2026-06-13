@@ -6,6 +6,7 @@ class Tool:
         self,
         name: str,
         description: str,
+        # parameters: Dict[str, Any],
         input_schema: Dict[str, Any],
         execute: Callable[[Dict[str, Any]], Any],
         instruction: Union[str, Callable[[str], str]] = "Summarize the data in a human friendly way.",
@@ -14,6 +15,7 @@ class Tool:
     ):
         self.name = name
         self.description = description
+        # self.parameters = parameters
         self.input_schema = input_schema
         self.execute = execute
         self.instruction = instruction

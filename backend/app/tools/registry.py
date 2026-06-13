@@ -3,9 +3,10 @@ from .date_time import date_time_tool, date_time_execute
 from .weather import weather_tool, weather_execute
 from .news import news_tool, news_execute
 from .web_search import web_search_tool, websearch_execute
+from .file_io import file_io_tool, file_io_execute
 
 # Single source of truth for all tools
-TOOLS = [location_tool, date_time_tool, weather_tool, news_tool, web_search_tool]
+# TOOLS = [location_tool, date_time_tool, weather_tool, news_tool, web_search_tool, file_io_tool]
 
 # Maps tool name to (execute_function, tool_object)
 TOOL_REGISTRY = {
@@ -15,9 +16,13 @@ TOOL_REGISTRY = {
         (date_time_tool, date_time_execute),
         (weather_tool, weather_execute),
         (news_tool, news_execute),
-        (web_search_tool, websearch_execute)
+        (web_search_tool, websearch_execute),
+        (file_io_tool, file_io_execute)
     ]
 }
+
+# Derive TOOLS from the registry — no duplication
+TOOLS = [tool for _, tool in TOOL_REGISTRY.values()]
 
 
 def get_ollama_tools():
