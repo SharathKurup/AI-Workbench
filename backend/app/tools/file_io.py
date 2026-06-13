@@ -25,6 +25,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, UTC
 from log_config import writelog
 from .tools import Tool
+from file_handler import FileHandler
 
 WORKSPACE_ROOT = Path("workspace")
 
@@ -237,8 +238,8 @@ def file_io(folder: str, filename: str, content: str, *, template: Optional[str]
                 )
             body = render_html_template(template, content, title=Path(filename).stem)
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(body, encoding="utf-8")
+        handler = FileHandler()
+        handler.write(target, body)
         writelog(f"Wrote file to {target.as_posix()}", "info")
 
         return {
