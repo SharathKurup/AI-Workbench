@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List, Dict, Any
+from uuid import uuid4
+from datetime import datetime
+
+from file_handler import FileHandler
+
+
+def _now_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+class SessionNotFoundError(FileNotFoundError):
+    pass
+
+
+class SessionManager:
+    def __init__(self, base_path: Path | str = "workspace/sessions"):
+        self.base = Path(base_path)
+        self.base.mkdir(parents=True, exist_ok=True)
+        self.metadata_path = self.base / "metadata.json"
+        self.fh = FileHandler()
+
+        # ensure metadata exists
+        if not self.metadata_path.exists():
+            self.fh.write_json(self.metadata_path, [])
+
+    def _session_path(self, session_id: str) -> Path:
+        return self.base / f"{session_id}.json"
+
+    def _make_serializable(self, obj):
+        # Primitive types
+        if obj is None or isinstance(obj, (str, int, float, bool)):
+            return obj
+        # Containers
+        if isinstance(obj, dict):
+            return {str(k): self._make_serializable(v) for k, v in obj.items()}
+        if isinstance(obj, (list, tuple)):
+            return [self._make_serializable(v) for v in obj]
+        # Objects with to_dict or dict
+        if hasattr(obj, "to_dict") and callable(getattr(obj, "to_dict")):
+            try:
+                return self._make_serializable(obj.to_dict())
+            except Exception:
+                pass
+        if hasattr(obj, "dict") and callable(getattr(obj, "dict")):
+            try:
+                return self._make_serializable(obj.dict())
+            except Exception:
+                pass
+        # Fallback: try vars()
+        try:
+            return {k: self._make_serializable(v) for k, v in vars(obj).items()}
+        except Exception:
+            return str(obj)
+
+    def _read_metadata(self) -> List[Dict[str, Any]]:
+        if not self.metadata_path.exists():
+            return []
+        return self.fh.read_json(self.metadata_path)
+
+    def _write_metadata(self, data: List[Dict[str, Any]]):
+        self.fh.write_json(self.metadata_path, data)
+
+    def _upsert_metadata(self, session_id: str, title: str, updated_at: str):
+        """Add or update metadata entry for a session.
+
+        Centralized metadata mutation helper to avoid duplication.
+        """
+        meta = self._read_metadata()
+        for entry in meta:
+            if entry.get("session_id") == session_id:
+                entry["title"] = title or entry.get("title", "")
+                entry["updated_at"] = updated_at or _now_iso()
+                break
+        else:
+            meta.append({"session_id": session_id, "title": title, "updated_at": updated_at})
+        self._write_metadata(meta)
+
+    def create_session(self, system_instruction: str) -> str:
+        session_id = str(uuid4())
+        # Use a friendly default title for new chats. Later we may auto-rename
+        # based on the first user message to provide more descriptive titles.
+        title = "New Chat"
+        now = _now_iso()
+        session = {
+            "session_id": session_id,
+            "title": title,
+            "created_at": now,
+            "updated_at": now,
+            "messages": [
+                {"role": "system", "content": system_instruction}
+            ]
+        }
+
+        self.fh.write_json(self._session_path(session_id), session)
+
+        # update metadata via helper to reduce duplication
+        self._upsert_metadata(session_id, title, now)
+
+        return session_id
+
+    def load_session(self, session_id: str) -> Dict[str, Any]:
+        path = self._session_path(session_id)
+        if not path.exists():
+            raise SessionNotFoundError(f"Session not found: {session_id}")
+        return self.fh.read_json(path)
+
+    def append_message(self, session_id: str, role: str, content: str):
+        session = self.load_session(session_id)
+        serial_content = self._make_serializable(content)
+        # If this is the first user message and the session has the default
+        # title, derive a more useful title from the user's message.
+        if role == "user":
+            current_title = session.get("title", "")
+            if current_title in ("New Chat", "New Session", "", None):
+                derived = self._derive_title_from_message(content)
+                # Avoid trivial titles like 'Hi' or empty results
+                if derived and len(derived) > 2:
+                    session["title"] = derived
+
+        session.setdefault("messages", []).append({"role": role, "content": serial_content})
+        session["updated_at"] = _now_iso()
+        self.save_session(session)
+
+    def _derive_title_from_message(self, message: str) -> str:
+        """Create a concise title from the first user message.
+
+        Strategy:
+        - Take the first non-empty line
+        - Trim and truncate to 60 characters
+        - Strip trailing punctuation
+        """
+        if not message:
+            return "New Chat"
+        first_line = str(message).strip().split("\n", 1)[0].strip()
+        if not first_line:
+            return "New Chat"
+        # strip common trailing punctuation
+        stripped = first_line.strip(" \t\n\r\f\v-:;,.!?")
+        title = stripped[:60]
+        return title or "New Chat"
+
+    def save_session(self, session: Dict[str, Any]):
+        session_id = session.get("session_id")
+        if not session_id:
+            raise ValueError("Session must have a session_id")
+        serial = self._make_serializable(session)
+        self.fh.write_json(self._session_path(session_id), serial)
+        # update metadata via single helper
+        self._upsert_metadata(session_id, session.get("title", ""), session.get("updated_at", _now_iso()))
+
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        # Return sessions sorted by most recently updated first
+        metadata = self._read_metadata()
+        return sorted(metadata, key=lambda x: x.get("updated_at", ""), reverse=True)
+
+    def rename_session(self, session_id: str, title: str):
+        session = self.load_session(session_id)
+        session["title"] = title
+        session["updated_at"] = _now_iso()
+        self.save_session(session)
+
+    def session_exists(self, session_id: str) -> bool:
+        """Return True if the session file exists on disk."""
+        return self._session_path(session_id).exists()
+
+    def delete_session(self, session_id: str) -> bool:
+        # delete file
+        deleted = self.fh.delete(self._session_path(session_id))
+        # remove metadata entry
+        meta = self._read_metadata()
+        new_meta = [m for m in meta if m.get("session_id") != session_id]
+        if len(new_meta) != len(meta):
+            self._write_metadata(new_meta)
+        return deleted
+
+    def get_or_create_session(self, session_id: str, system_instruction: str) -> Dict[str, Any]:
+        # Prefer explicit operations: callers should call `load_session()` or `create_session()`.
+        # Do not silently create a session under a different id — this avoids confusion.
+        try:
+            return self.load_session(session_id)
+        except SessionNotFoundError:
+            raise SessionNotFoundError(
+                f"Session not found: {session_id}. Call create_session() to create a new session."
+            )
+
+    # TODO: Add support for file locking and concurrent metadata writes to
+    # prevent races across multiple tabs or requests.
+    # TODO: Session size management (e.g. MAX_MESSAGES trimming) to avoid
+    # extremely large session files in the future.

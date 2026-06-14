@@ -12,7 +12,7 @@ from parser import parse_calls
 import re
 from tool_executor import execute_calls
 from tools.registry import get_ollama_tools
-from session import create_session, get_session, get_or_create_session,list_sessions as get_all_sessions
+from session_manager import SessionManager
 from fastapi.responses import StreamingResponse
 import asyncio
 import json
@@ -60,6 +60,8 @@ MODEL_NAME = config.MODEL_NAME
 is_tool = check_model_capability(MODEL_NAME)
 system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
 ollama_tools = get_ollama_tools() if is_tool else None
+# Session manager for persistent sessions
+manager = SessionManager()
 
 def process_native_tool_calls(response):
     """Extract tool calls from native Ollama response"""
@@ -107,8 +109,11 @@ def process_tool_calls(content):
         return parse_calls(xml_string)
     return None
 
-def chat_loop(user_input, messages_list):
+def chat_loop(user_input, messages_list, session_id: str | None = None):
+    # persist user message first
     messages_list.append({"role": "user", "content": user_input})
+    if session_id:
+        manager.append_message(session_id, "user", user_input)
 
     max_iterations = 5
     iteration = 0
@@ -125,8 +130,21 @@ def chat_loop(user_input, messages_list):
         # Append full response object to preserve tool_calls for native mode
         if is_tool:
             messages_list.append(response)  # full message with tool_calls intact
+            if session_id:
+                # make a JSON-serializable representation of the response
+                if isinstance(response, dict):
+                    serial = response
+                else:
+                    serial = {
+                        "role": getattr(response, "role", "assistant"),
+                        "content": getattr(response, "content", None) or str(response),
+                        "tool_calls": getattr(response, "tool_calls", None)
+                    }
+                manager.append_message(session_id, serial.get("role", "assistant"), serial)
         else:
             messages_list.append({"role": "assistant", "content": content})
+            if session_id:
+                manager.append_message(session_id, "assistant", content)
 
         writelog(f"Model response: {str(content)}...", "info")
 
@@ -191,8 +209,8 @@ def main():
     print("Type 'exit' or 'quit' to end the conversation.\n")
     
     # Create a separate message list for console session
-    session_id = create_session(system_instruction)
-    console_messages = get_or_create_session(session_id, system_instruction)
+    session_id = manager.create_session(system_instruction)
+    console_messages = manager.get_or_create_session(session_id, system_instruction)["messages"]
     writelog(f"Console session started: {session_id}", "info")
     
     while True:
@@ -205,7 +223,7 @@ def main():
             continue
         
         try:
-            response = chat_loop(user_input, console_messages)
+            response = chat_loop(user_input, console_messages, session_id)
             print(f"\nAssistant: {response}")
         except Exception as e:
             writelog(f"Error in chat loop: {str(e)}", "error")
@@ -226,12 +244,12 @@ def chat_endpoint(message: Message):
     user_input = message.content
     writelog(f"Chat endpoint called with: {user_input}", "info")
 
-    session_id = message.session_id or create_session(system_instruction)
+    session_id = message.session_id or manager.create_session(system_instruction)
     writelog(f"Using session ID: {session_id}", "info")
-    messages_list = get_or_create_session(session_id, system_instruction)
+    messages_list = manager.get_or_create_session(session_id, system_instruction)["messages"]
     
     try:
-        response = chat_loop(user_input, messages_list)
+        response = chat_loop(user_input, messages_list, session_id)
         return {
             "role": "assistant",
             "content": response,
@@ -250,14 +268,14 @@ async def chat_stream_endpoint(message: Message):
     user_input = message.content
     writelog(f"{message.session_id} :: Chat stream endpoint called with: {user_input}", "info")
 
-    session_id = message.session_id or create_session(system_instruction)
-    messages_list = get_or_create_session(session_id, system_instruction)
+    session_id = message.session_id or manager.create_session(system_instruction)
+    messages_list = manager.get_or_create_session(session_id, system_instruction)["messages"]
     writelog(f"Using session ID: {session_id}", "info")
 
     loop = asyncio.get_event_loop()
 
     try:
-        content = await loop.run_in_executor(None, chat_loop, user_input, messages_list)
+        content = await loop.run_in_executor(None, chat_loop, user_input, messages_list, session_id)
 
         return StreamingResponse(
             stream_response(content), 
@@ -284,10 +302,11 @@ async def chat_stream_endpoint(message: Message):
 @app.get("/history")
 def history(session_id: str):
     """Get conversation history"""
-    messages_list = get_session(session_id)
-    if not messages_list:
+    try:
+        session = manager.load_session(session_id)
+    except Exception:
         return {"error": "Session not found"}
-    return {"history": messages_list, "session_id": session_id}
+    return {"history": session.get("messages", []), "session_id": session_id}
 
 @app.post("/tts")
 def tts_endpoint(message: Message):
@@ -302,7 +321,7 @@ def tts_endpoint(message: Message):
 
 @app.get("/sessions")
 def sessions_endpoint():
-    return {"sessions": get_all_sessions()}
+    return {"sessions": manager.list_sessions()}
 
 if __name__ == "__main__":
     if not is_ollama_running():
