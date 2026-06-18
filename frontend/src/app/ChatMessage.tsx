@@ -1,226 +1,197 @@
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { useState } from 'react';
-import { FiUser, FiCpu, FiCopy, FiCheck, FiThumbsUp, FiThumbsDown } from 'react-icons/fi';
+"use client";
+
+import { useState } from "react";
+import ReactMarkdown from "react-markdown";
+import { FiCheck, FiCopy, FiCpu, FiThumbsDown, FiThumbsUp, FiUser } from "react-icons/fi";
+import remarkGfm from "remark-gfm";
 
 interface ChatMessageProps {
-    message: string;
-    isAI: boolean;
-    timestamp?: Date;
-    isLoading?: boolean;
-    showDateSeparator?: boolean;
-    showAvatar?: boolean;
-    isConsecutive?: boolean;
+  message: string;
+  isAI: boolean;
+  timestamp?: Date;
+  isLoading?: boolean;
+  showDateSeparator?: boolean;
+  showAvatar?: boolean;
+  isConsecutive?: boolean;
+}
+
+function MessageAvatar({
+  isAI,
+  showAvatar,
+}: {
+  isAI: boolean;
+  showAvatar: boolean;
+}) {
+  if (!showAvatar) return <div className="w-8" />;
+
+  if (isAI) {
+    return (
+      <div className="relative shrink-0">
+        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-cyan-400 to-teal-500 text-slate-950 shadow-lg shadow-cyan-500/20 ring-2 ring-cyan-300/10">
+          <FiCpu size={14} />
+        </div>
+        <div className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-600 to-slate-700 text-slate-50 shadow-lg shadow-slate-950/30">
+      <FiUser size={12} />
+    </div>
+  );
 }
 
 export default function ChatMessage({
-                                        message,
-                                        isAI,
-                                        timestamp,
-                                        isLoading,
-                                        showDateSeparator,
-                                        showAvatar = true,
-                                        isConsecutive = false
-                                    }: ChatMessageProps) {
-    const [copied, setCopied] = useState(false);
-    const [liked, setLiked] = useState<boolean | null>(null);
-    const [imageError, setImageError] = useState(false);
+  message,
+  isAI,
+  timestamp,
+  isLoading,
+  showDateSeparator,
+  showAvatar = true,
+  isConsecutive = false,
+}: ChatMessageProps) {
+  const [copied, setCopied] = useState(false);
+  const [liked, setLiked] = useState<boolean | null>(null);
+  const [imageError, setImageError] = useState(false);
 
-    const formatTime = (date?: Date) => {
-        if (!date) return '';
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    };
+  const formatTime = (date?: Date) => {
+    if (!date) return "";
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
 
-    const formatDate = (date?: Date) => {
-        if (!date) return '';
-        const today = new Date();
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
+  const formatDate = (date?: Date) => {
+    if (!date) return "";
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
 
-        if (date.toDateString() === today.toDateString()) return 'Today';
-        if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-        return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    };
+    if (date.toDateString() === today.toDateString()) return "Today";
+    if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  };
 
-    const handleCopy = async () => {
-        await navigator.clipboard.writeText(message);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-    };
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(message);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
 
-    const Avatar = () => {
-        if (!showAvatar) return <div className="w-7" />; // Spacer for consecutive messages
-
-        if (isAI) {
-            return (
-                <div className="relative shrink-0">
-                    <div className="w-7 h-7 rounded-full bg-gradient from-blue-500 to-purple-600 flex items-center justify-center text-white shadow-lg ring-2 ring-blue-500/20">
-                        <FiCpu size={14} />
-                    </div>
-                    <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-gray-900"></div>
-                </div>
-            );
-        }
-        return (
-            <div className="w-7 h-7 rounded-full bg-gradient from-gray-600 to-gray-700 flex items-center justify-center text-white shadow-lg shrink-0">
-                <FiUser size={12} />
-            </div>
-        );
-    };
-
-    // Improved loading state with better animation
-    if (isLoading) {
-        return (
-            <div className="flex gap-2 animate-fadeIn">
-                <Avatar />
-                <div className="bg-gray-800/50 backdrop-blur-sm border border-gray-700 rounded-2xl px-4 py-2.5">
-                    <div className="flex gap-1.5 items-center">
-                        <span
-                            className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '0ms' }}
-                        ></span>
-                        <span
-                            className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '150ms' }}
-                        ></span>
-                        <span
-                            className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                            style={{ animationDelay: '300ms' }}
-                        ></span>
-                        <span className="text-xs text-gray-400 ml-1">AI is typing</span>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
-    // Determine bubble border radius based on consecutive messages
-    const getBubbleStyles = () => {
-        if (isAI) {
-            if (isConsecutive) {
-                return "rounded-2xl rounded-tl-md";
-            }
-            return "rounded-2xl";
-        } else {
-            if (isConsecutive) {
-                return "rounded-2xl rounded-tr-md";
-            }
-            return "rounded-2xl";
-        }
-    };
-
+  if (isLoading) {
     return (
-        <>
-            {/* Date Separator - Made more visible */}
-            {showDateSeparator && timestamp && (
-                <div className="flex justify-center my-4">
-                    <div className="relative">
-                        <div className="absolute inset-0 flex items-center">
-                            <div className="w-full border-t border-gray-800"></div>
-                        </div>
-                        <div className="relative flex justify-center">
-                            <span className="bg-black px-3 py-0.5 text-xs text-gray-400 rounded-full border border-gray-800">
-                                {formatDate(timestamp)}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Message */}
-            <div className={`flex gap-2 ${isAI ? 'justify-start' : 'justify-end'}`}>
-                {isAI && <Avatar />}
-
-                <div className={`max-w-[85%] ${!isAI && 'order-1'}`}>
-                    {/* Sender name - only show for first in group */}
-                    {showAvatar && (
-                        <div className={`text-xs text-gray-500 mb-1 px-1 ${isAI ? 'text-left' : 'text-right'}`}>
-                            <span className="font-medium">{isAI ? 'AI Assistant' : 'You'}</span>
-                            {timestamp && (
-                                <span className="ml-2 text-gray-600">{formatTime(timestamp)}</span>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Message bubble */}
-                    <div className="group relative">
-                        <div
-                            className={`px-3 py-2 ${getBubbleStyles()} transition-all duration-200 ${
-                                isAI
-                                    ? "bg-gray-800/80 backdrop-blur-sm border border-gray-700 hover:border-gray-600"
-                                    : "bg-gradient from-blue-500 to-blue-600 text-white shadow-md hover:shadow-lg"
-                            }`}
-                        >
-                            <div className={`prose prose-sm max-w-none 
-                                ${isAI ? 'prose-invert' : 'prose-white'}
-                                [&>h1]:text-lg [&>h1]:font-bold [&>h1]:mt-2 [&>h1]:mb-1
-                                [&>h2]:text-base [&>h2]:font-semibold [&>h2]:mt-2 [&>h2]:mb-1
-                                [&>h3]:text-sm [&>h3]:font-medium [&>h3]:mt-1.5 [&>h3]:mb-0.5
-                                [&>p]:my-1 [&>p]:leading-relaxed
-                                [&>ul]:my-1 [&>ul]:pl-4
-                                [&>ol]:my-1 [&>ol]:pl-4
-                                [&>li]:my-0
-                                [&>strong]:text-blue-300 [&>strong]:font-semibold
-                                [&>em]:text-gray-300
-                                [&>blockquote]:border-l-4 [&>blockquote]:border-blue-500 [&>blockquote]:pl-3 [&>blockquote]:my-1 [&>blockquote]:text-gray-300
-                                [&>hr]:my-2 [&>hr]:border-gray-700
-                                [&>a]:text-blue-400 [&>a]:hover:underline
-                                [&>code]:bg-black/30 [&>code]:px-1 [&>code]:py-0.5 [&>code]:rounded [&>code]:text-xs
-                                [&>pre]:bg-black/30 [&>pre]:p-2 [&>pre]:rounded-lg [&>pre]:my-1 [&>pre]:overflow-x-auto`}
-                            >
-                                <ReactMarkdown
-                                    remarkPlugins={[remarkGfm]}
-                                    components={{
-                                        p: ({children}) => <p className="my-0! leading-relaxed">{children}</p>,
-                                        img: ({src, alt}) => {
-                                            if (imageError) return <span className="text-red-400 text-xs">📷 [Image failed]</span>;
-                                            return (
-                                                <img
-                                                    src={src}
-                                                    alt={alt || 'Image'}
-                                                    className="max-w-full rounded-lg my-1 cursor-pointer hover:opacity-90 transition-opacity"
-                                                    onError={() => setImageError(true)}
-                                                />
-                                            );
-                                        },
-                                    }}
-                                >
-                                    {message.trim()}
-                                </ReactMarkdown>
-                            </div>
-                        </div>
-
-                        {/* Action buttons - only for AI messages and not consecutive */}
-                        {isAI && showAvatar && (
-                            <div className="absolute -bottom-5 right-0 opacity-0 group-hover:opacity-100 transition-opacity flex gap-0.5 bg-gray-800 rounded-lg p-0.5 shadow-lg z-10">
-                                <button
-                                    onClick={handleCopy}
-                                    className="p-1 hover:bg-gray-700 rounded transition-colors"
-                                    title="Copy message"
-                                >
-                                    {copied ? <FiCheck size={10} className="text-green-400" /> : <FiCopy size={10} className="text-gray-400" />}
-                                </button>
-                                <button
-                                    onClick={() => setLiked(true)}
-                                    className={`p-1 hover:bg-gray-700 rounded transition-colors ${liked === true ? 'text-blue-400' : 'text-gray-400'}`}
-                                    title="Like"
-                                >
-                                    <FiThumbsUp size={10} />
-                                </button>
-                                <button
-                                    onClick={() => setLiked(false)}
-                                    className={`p-1 hover:bg-gray-700 rounded transition-colors ${liked === false ? 'text-red-400' : 'text-gray-400'}`}
-                                    title="Dislike"
-                                >
-                                    <FiThumbsDown size={10} />
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-
-                {!isAI && <Avatar />}
-            </div>
-        </>
+      <div className="flex gap-3 animate-fadeIn">
+        <MessageAvatar isAI={isAI} showAvatar={showAvatar} />
+        <div className="glass-panel max-w-[74%] rounded-[24px] px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-300" style={{ animationDelay: "0ms" }} />
+            <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-300" style={{ animationDelay: "140ms" }} />
+            <span className="h-2 w-2 animate-bounce rounded-full bg-cyan-300" style={{ animationDelay: "280ms" }} />
+            <span className="ml-1 text-xs text-slate-400">AI is typing</span>
+          </div>
+        </div>
+      </div>
     );
+  }
+
+  const bubbleClasses = isAI
+    ? "bg-slate-900/75 text-slate-100 border border-slate-700/80 shadow-[0_10px_40px_rgba(2,6,23,0.22)]"
+    : "bg-gradient-to-br from-cyan-400 to-teal-500 text-slate-950 shadow-lg shadow-cyan-500/15";
+
+  const roundedClasses = isConsecutive
+    ? isAI
+      ? "rounded-[22px] rounded-tl-lg"
+      : "rounded-[22px] rounded-tr-lg"
+    : "rounded-[22px]";
+
+  return (
+    <>
+      {showDateSeparator && timestamp && (
+        <div className="flex justify-center py-4">
+          <span className="rounded-full border border-slate-700/70 bg-slate-900/70 px-3 py-1 text-xs text-slate-400">
+            {formatDate(timestamp)}
+          </span>
+        </div>
+      )}
+
+      <div className={`flex gap-3 ${isAI ? "justify-start" : "justify-end"}`}>
+        {isAI && <MessageAvatar isAI={isAI} showAvatar={showAvatar} />}
+
+        <div className={`max-w-[min(42rem,85%)] ${!isAI ? "order-1" : ""}`}>
+          {showAvatar && (
+            <div className={`mb-1 px-1 text-xs text-slate-500 ${isAI ? "text-left" : "text-right"}`}>
+              <span className="font-medium text-slate-400">{isAI ? "AI Assistant" : "You"}</span>
+              {timestamp && <span className="ml-2 text-slate-500">{formatTime(timestamp)}</span>}
+            </div>
+          )}
+
+          <div className="group relative">
+            <div className={`px-4 py-3 transition duration-200 ${roundedClasses} ${bubbleClasses}`}>
+              <div
+                className={`prose prose-sm max-w-none ${
+                  isAI ? "prose-invert text-slate-100" : "prose-slate text-slate-950"
+                } [&>p]:my-0 [&>p]:leading-7 [&>ul]:my-2 [&>ul]:pl-5 [&>ol]:my-2 [&>ol]:pl-5 [&>li]:my-0 [&>pre]:my-2 [&>pre]:overflow-x-auto [&>pre]:rounded-2xl [&>pre]:bg-slate-950/80 [&>pre]:p-3 [&>code]:rounded-lg [&>code]:px-1.5 [&>code]:py-0.5 [&>code]:text-[0.85em] [&>code]:font-medium`}
+              >
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    p: ({ children }) => <p className="my-0 leading-7">{children}</p>,
+                    img: ({ src, alt }) => {
+                      if (imageError) return <span className="text-xs text-rose-300">Image could not load.</span>;
+
+                      return (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={src}
+                          alt={alt || "Image"}
+                          className="my-2 max-w-full rounded-2xl border border-slate-700/70"
+                          onError={() => setImageError(true)}
+                        />
+                      );
+                    },
+                  }}
+                >
+                  {message.trim()}
+                </ReactMarkdown>
+              </div>
+            </div>
+
+            {isAI && showAvatar && (
+              <div className="absolute -bottom-5 right-0 flex gap-1 rounded-full border border-slate-700/70 bg-slate-950/95 p-1 opacity-0 shadow-lg shadow-slate-950/40 transition group-hover:opacity-100">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="rounded-full p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-100"
+                  title="Copy message"
+                >
+                  {copied ? <FiCheck size={12} className="text-emerald-300" /> : <FiCopy size={12} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLiked(true)}
+                  className={`rounded-full p-1.5 transition hover:bg-slate-800 ${
+                    liked === true ? "text-cyan-300" : "text-slate-400"
+                  }`}
+                  title="Like"
+                >
+                  <FiThumbsUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLiked(false)}
+                  className={`rounded-full p-1.5 transition hover:bg-slate-800 ${
+                    liked === false ? "text-rose-300" : "text-slate-400"
+                  }`}
+                  title="Dislike"
+                >
+                  <FiThumbsDown size={12} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {!isAI && <MessageAvatar isAI={isAI} showAvatar={showAvatar} />}
+      </div>
+    </>
+  );
 }
