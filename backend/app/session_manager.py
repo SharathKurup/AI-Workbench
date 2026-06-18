@@ -108,9 +108,26 @@ class SessionManager:
             raise SessionNotFoundError(f"Session not found: {session_id}")
         return self.fh.read_json(path)
 
-    def append_message(self, session_id: str, role: str, content: str):
+    def append_message(self, session_id: str, role: str, content: str, tts: str | None = None):
         session = self.load_session(session_id)
-        serial_content = self._make_serializable(content)
+        # Accept optional tts-aware content; callers should provide plain display
+        # strings for `content`. If a dict or non-string shows up, validate
+        # and attempt a safe migration.
+        if not isinstance(content, (str, int, float, bool)):
+            # If caller passed a message object by mistake, try to extract a
+            # string representation for display. Do not store nested dicts in
+            # the `content` field.
+            try:
+                serial_content = self._make_serializable(content)
+                # If it is a dict with 'content' key, prefer that value
+                if isinstance(serial_content, dict) and 'content' in serial_content:
+                    serial_content = serial_content.get('content')
+                else:
+                    serial_content = str(serial_content)
+            except Exception:
+                serial_content = str(content)
+        else:
+            serial_content = content
         # If this is the first user message and the session has the default
         # title, derive a more useful title from the user's message.
         if role == "user":
@@ -121,9 +138,51 @@ class SessionManager:
                 if derived and len(derived) > 2:
                     session["title"] = derived
 
-        session.setdefault("messages", []).append({"role": role, "content": serial_content})
+        msg = {"role": role, "content": serial_content}
+        if tts:
+            msg["tts"] = tts
+        session.setdefault("messages", []).append(msg)
         session["updated_at"] = _now_iso()
         self.save_session(session)
+
+    def get_llm_messages(self, session_id: str) -> List[Dict[str, Any]]:
+        """Return a cleaned list of messages suitable for sending to an LLM.
+
+        Ensures each message is a dict with `role` and string `content` only.
+        """
+        from response_parser import parse_model_response
+
+        session = self.load_session(session_id)
+        messages = session.get("messages", [])
+        llm_msgs: List[Dict[str, Any]] = []
+        migrated = False
+        for m in messages:
+            role = m.get("role", "assistant")
+            content = m.get("content")
+            # Reject nested content objects as invalid session data
+            if isinstance(content, dict):
+                raise ValueError(f"Nested message content object detected for role={role}: {content}")
+            # Migration: if content is a legacy string that contains TTS tags
+            if isinstance(content, str) and ("<tts>" in content and "</tts>" in content or "\n\n" in content):
+                parsed = parse_model_response(content)
+                # Only migrate if parsing actually yielded a tts piece
+                if parsed.tts:
+                    m["content"] = parsed.display
+                    m["tts"] = parsed.tts
+                    migrated = True
+                    content = m["content"]
+            if content is None:
+                raise ValueError(f"Message content must be a string. Got None for role={role}")
+            if not isinstance(content, str):
+                # coerce to string but log upstream callers should fix this
+                content = str(content)
+            llm_msgs.append({"role": role, "content": content})
+        # Persist migration changes back to session file
+        if migrated:
+            session["updated_at"] = _now_iso()
+            self.save_session(session)
+
+        return llm_msgs
 
     def _derive_title_from_message(self, message: str) -> str:
         """Create a concise title from the first user message.

@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability
 from prompts.prompt import getPrompts
 from parser import parse_calls
+from response_parser import parse_model_response
 import re
 from tool_executor import execute_calls
 from tools.registry import get_ollama_tools
@@ -123,28 +124,25 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             writelog(f"Max tool iterations ({max_iterations}) reached, forcing stop", "warning")
             return content
 
+        # Validate messages_list before sending to the model
+        for m in messages_list:
+            c = m.get("content")
+            if not isinstance(c, str):
+                raise ValueError(f"Message content must be string. Got {type(c)} in message: {m}")
+
         writelog("Calling Ollama API", "info")
         response = chat_with_model(MODEL_NAME, messages_list, tools=ollama_tools)
         content = response.get("content", "")
 
-        # Append full response object to preserve tool_calls for native mode
-        if is_tool:
-            messages_list.append(response)  # full message with tool_calls intact
-            if session_id:
-                # make a JSON-serializable representation of the response
-                if isinstance(response, dict):
-                    serial = response
-                else:
-                    serial = {
-                        "role": getattr(response, "role", "assistant"),
-                        "content": getattr(response, "content", None) or str(response),
-                        "tool_calls": getattr(response, "tool_calls", None)
-                    }
-                manager.append_message(session_id, serial.get("role", "assistant"), serial)
-        else:
-            messages_list.append({"role": "assistant", "content": content})
-            if session_id:
-                manager.append_message(session_id, "assistant", content)
+        # Parse response into tts and display parts
+        parsed = parse_model_response(content)
+        display = parsed.display.strip() if parsed.display else ""
+        tts_text = parsed.tts
+
+        # Append assistant display-only message to the local messages list
+        messages_list.append({"role": "assistant", "content": display})
+        if session_id:
+            manager.append_message(session_id, "assistant", display, tts=tts_text)
 
         writelog(f"Model response: {str(content)}...", "info")
 
@@ -210,7 +208,7 @@ def main():
     
     # Create a separate message list for console session
     session_id = manager.create_session(system_instruction)
-    console_messages = manager.get_or_create_session(session_id, system_instruction)["messages"]
+    console_messages = manager.get_llm_messages(session_id)
     writelog(f"Console session started: {session_id}", "info")
     
     while True:
@@ -246,7 +244,7 @@ def chat_endpoint(message: Message):
 
     session_id = message.session_id or manager.create_session(system_instruction)
     writelog(f"Using session ID: {session_id}", "info")
-    messages_list = manager.get_or_create_session(session_id, system_instruction)["messages"]
+    messages_list = manager.get_llm_messages(session_id)
     
     try:
         response = chat_loop(user_input, messages_list, session_id)
@@ -269,7 +267,7 @@ async def chat_stream_endpoint(message: Message):
     writelog(f"{message.session_id} :: Chat stream endpoint called with: {user_input}", "info")
 
     session_id = message.session_id or manager.create_session(system_instruction)
-    messages_list = manager.get_or_create_session(session_id, system_instruction)["messages"]
+    messages_list = manager.get_llm_messages(session_id)
     writelog(f"Using session ID: {session_id}", "info")
 
     loop = asyncio.get_event_loop()
@@ -332,4 +330,5 @@ if __name__ == "__main__":
         writelog("Ollama server is up and running.", "info")
     
     atexit.register(cleanup_ollama)
-    main()
+    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # main()
