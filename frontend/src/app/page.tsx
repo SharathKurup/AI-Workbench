@@ -1,311 +1,415 @@
 "use client";
-import ChatMessage from "@/app/ChatMessage";
+
 import React, { useState, useRef, useEffect } from "react";
+import ChatMessage from "@/app/ChatMessage";
+import Sidebar from "@/components/Sidebar";
+import ArtifactsPanel from "@/components/ArtifactsPanel";
 
 interface Message {
-    role: "user" | "assistant";
-    content: string;
-    timestamp: Date;
-    isStreaming?: boolean; 
+  role: "user" | "assistant";
+  content: string;
+  timestamp: Date;
+  isStreaming?: boolean;
+}
+
+interface Session {
+  session_id: string;
+  title: string;
+  updated_at: string;
 }
 
 export default function Home() {
-    const [messages, setMessages] = useState<Message[]>([]);
-    const [input, setInput] = useState("");
-    const [isLoading, setIsLoading] = useState(false);
-    const messagesEndRef = useRef<HTMLDivElement>(null);
-    const inputRef = useRef<HTMLTextAreaElement>(null);
-    const [textAreaHeight, setTextAreaHeight] = useState("auto");
-    const [sessionId, setSessionId] = useState<string | null>(null);
-    const [audioEnabled, setAudioEnabled] = useState(true); 
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
+  const [showToolIndicator, setShowToolIndicator] = useState(false);
+  const [isBackendAvailable, setIsBackendAvailable] = useState(true);
 
-    // Auto-resize function
-    const adjustTextAreaHeight = () => {
-        if (inputRef.current) {
-            inputRef.current.style.height = "auto";
-            const newHeight = Math.min(inputRef.current.scrollHeight, 96); // Max 96px
-            inputRef.current.style.height = `${newHeight}px`;
-            setTextAreaHeight(`${newHeight}px`);
-        }
-    };
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-    // Auto-scroll to bottom when new messages arrive
-    useEffect(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
-    }, [messages]);
-
-    // Autofocus input on page load
-    useEffect(() => {
-        inputRef.current?.focus();
-    }, []);
-
-    // Adjust height when input changes
-    useEffect(() => {
-        adjustTextAreaHeight();
-    }, [input]);
-
-    const handleSend = async () => {
-        if (!input.trim() || isLoading) return;
-
-        const userInput = input;
-        const userMsg: Message = {
-            role: "user",
-            content: userInput,
-            timestamp: new Date()
-        };
-
-        setMessages(prev => [...prev, userMsg]);
-        setInput("");
-        setIsLoading(true);
-
-        if (inputRef.current) inputRef.current.style.height = "auto";
-
-        // Add empty assistant bubble immediately
-        setMessages(prev => [...prev, {
-            role: "assistant",
-            content: "",
-            timestamp: new Date(),
-            isStreaming: true
-        }]);
+  // Fetch sessions on mount
+  useEffect(() => {
+    const fetchSessions = async () => {
+      try {
+        const res = await fetch("http://127.0.0.1:8000/sessions");
         
-        let fullContent = "";
-        try {
-            console.log("Sending message to backend:", userInput, "Session ID:", sessionId);
-            const response = await fetch("http://127.0.0.1:8000/chat/stream", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content: userInput, session_id: sessionId })
-            });
+        if (!res.ok) {
+          console.error("Failed to fetch sessions:", res.status);
+          setIsBackendAvailable(false);
+          return;
+        }
+        
+        const data = await res.json();
+        setSessions(data.sessions || []);
+        setIsBackendAvailable(true);
+      } catch (error) {
+        console.error("Failed to fetch sessions:", error);
+        setIsBackendAvailable(false);
+        // Don't set sessions to empty, keep whatever we have
+      }
+    };
+    fetchSessions();
+  }, []);
 
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+  }, [messages]);
 
-            const newSessionId = response.headers.get("X-Session-Id");
-            console.log("Received session ID:", newSessionId);
-            if (newSessionId) setSessionId(newSessionId);
+  // Focus input on load
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
 
-            const reader = response.body!.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
+  // Load session history
+  const loadSession = async (session_id: string) => {
+    if (!isBackendAvailable) {
+      console.warn("Backend not available, cannot load session");
+      return;
+    }
 
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
+    const chatPanel = document.getElementById("chatPanel");
+    chatPanel?.classList.add("workspace-blurring");
 
-                buffer += decoder.decode(value, { stream: true });
-                const lines = buffer.split("\n");
-                buffer = lines.pop() ?? "";  // keep incomplete line in buffer
+    try {
+      const res = await fetch(
+        `http://127.0.0.1:8000/history?session_id=${session_id}`
+      );
+      
+      if (!res.ok) {
+        console.error("Failed to load session:", res.status);
+        return;
+      }
+      
+      const data = await res.json();
+      const history = data.history || [];
+      const msgs: Message[] = history
+        .filter((item: any) => item.role !== "system")
+        .map((item: any) => ({
+          role: item.role,
+          content: item.content || "",
+          timestamp: new Date(),
+          isStreaming: false,
+        }));
+      setMessages(msgs);
+      setSessionId(session_id);
+      setIsBackendAvailable(true);
+    } catch (error) {
+      console.error("Failed to load session:", error);
+      setIsBackendAvailable(false);
+    } finally {
+      setTimeout(() => {
+        chatPanel?.classList.remove("workspace-blurring");
+      }, 400);
+    }
+  };
 
-                for (const line of lines) {
-                    if (!line.startsWith("data: ")) continue;
-                    try {
-                        const data = JSON.parse(line.slice(6));
-                        if (data.done) {
-                            if (data.audio && audioEnabled) {
-                                try {
-                                    const audioBytes = Uint8Array.from(
-                                        atob(data.audio), c => c.charCodeAt(0)
-                                    );
-                                    const blob = new Blob([audioBytes], { type: 'audio/wav' });
-                                    const url = URL.createObjectURL(blob);
-                                    const audio = new Audio(url);
-                                    audio.play();
-                                    audio.onended = () => URL.revokeObjectURL(url);
-                                } catch (e) {
-                                    console.error("Audio playback error", e);
-                                }
-                            }
-                            break;
-                        }
+  // New chat
+  const handleNewChat = () => {
+    setMessages([]);
+    setSessionId(null);
+    setInput("");
+    setIsLoading(false);
+    setShowToolIndicator(false);
+    inputRef.current?.focus();
+  };
 
-                        // inside the streaming loop, update fullContent:
-                        setMessages(prev => {
-                            const updated = [...prev];
-                            const newContent = updated[updated.length - 1].content + data.token;
-                            fullContent = newContent;  // track full content
-                            updated[updated.length - 1] = {
-                                ...updated[updated.length - 1],
-                                content: newContent,
-                                isStreaming: false
-                            };
-                            return updated;
-                        });
-                    } catch {
-                        // incomplete JSON chunk, skip
-                    }
+  // Send message
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
+    
+    if (!isBackendAvailable) {
+      // Show error message to user
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "❌ Cannot connect to the backend server. Please make sure the server is running at http://127.0.0.1:8000",
+          timestamp: new Date(),
+          isStreaming: false,
+        },
+      ]);
+      return;
+    }
+
+    const userInput = input;
+    const userMsg: Message = {
+      role: "user",
+      content: userInput,
+      timestamp: new Date(),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setInput("");
+    setIsLoading(true);
+    setShowToolIndicator(true);
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        role: "assistant",
+        content: "",
+        timestamp: new Date(),
+        isStreaming: true,
+      },
+    ]);
+
+    try {
+      const response = await fetch("http://127.0.0.1:8000/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: userInput, session_id: sessionId }),
+      });
+
+      if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+
+      const newSessionId = response.headers.get("X-Session-Id");
+      if (newSessionId) setSessionId(newSessionId);
+      
+      setIsBackendAvailable(true);
+
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let fullContent = "";
+
+      setShowToolIndicator(false);
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const data = JSON.parse(line.slice(6));
+            if (data.done) {
+              if (data.audio && audioEnabled) {
+                try {
+                  const audioBytes = Uint8Array.from(
+                    atob(data.audio),
+                    (c) => c.charCodeAt(0)
+                  );
+                  const blob = new Blob([audioBytes], { type: "audio/wav" });
+                  const url = URL.createObjectURL(blob);
+                  const audio = new Audio(url);
+                  audio.play();
+                  audio.onended = () => URL.revokeObjectURL(url);
+                } catch (e) {
+                  console.error("Audio playback error", e);
                 }
+              }
+              break;
             }
-        } catch (error) {
-            console.error("Streaming error", error);
-            setMessages(prev => {
+
+            if (data.token) {
+              fullContent += data.token;
+              setMessages((prev) => {
                 const updated = [...prev];
-                updated[updated.length - 1] = {
-                    ...updated[updated.length - 1],
-                    content: "Sorry, I encountered an error. Please try again."
-                };
+                const last = updated[updated.length - 1];
+                if (last.role === "assistant") {
+                  updated[updated.length - 1] = {
+                    ...last,
+                    content: fullContent,
+                    isStreaming: true,
+                  };
+                }
                 return updated;
-            });
-        } finally {
-            setIsLoading(false);
-            inputRef.current?.focus();
-            // await playAudio(fullContent);  // trigger TTS after streaming done
+              });
+            }
+          } catch {
+            // skip incomplete JSON
+          }
         }
-    };
+      }
 
-    const playAudio = async (content: string) => {
-        if (!audioEnabled) return;
-        try {
-            const response = await fetch("http://127.0.0.1:8000/tts", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content, session_id: sessionId })
-            });
-            if (!response.ok) return;
-            const audioBlob = await response.blob();
-            const audioUrl = URL.createObjectURL(audioBlob);
-            const audio = new Audio(audioUrl);
-            audio.play();
-            audio.onended = () => URL.revokeObjectURL(audioUrl); // cleanup
-        } catch (error) {
-            console.error("Audio playback error", error);
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last.role === "assistant") {
+          updated[updated.length - 1] = { ...last, isStreaming: false };
         }
-    };
+        return updated;
+      });
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            !isLoading && handleSend();
+      // Refresh sessions
+      try {
+        const sessionsRes = await fetch("http://127.0.0.1:8000/sessions");
+        if (sessionsRes.ok) {
+          const data = await sessionsRes.json();
+          setSessions(data.sessions || []);
         }
-    };
+      } catch (error) {
+        console.error("Failed to refresh sessions:", error);
+      }
+    } catch (error) {
+      console.error("Streaming error:", error);
+      setIsBackendAvailable(false);
+      setMessages((prev) => {
+        const updated = [...prev];
+        const last = updated[updated.length - 1];
+        if (last.role === "assistant") {
+          updated[updated.length - 1] = {
+            ...last,
+            content: "❌ Connection error. Please check if the backend server is running at http://127.0.0.1:8000",
+            isStreaming: false,
+          };
+        }
+        return updated;
+      });
+    } finally {
+      setIsLoading(false);
+      setShowToolIndicator(false);
+      inputRef.current?.focus();
+    }
+  };
 
-    const shouldShowDateSeparator = (currentMessage: Message, index: number) => {
-        if (index === 0) return true;
-        const prevMessage = messages[index - 1];
-        return currentMessage.timestamp?.toDateString() !== prevMessage.timestamp?.toDateString();
-    };
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!isLoading) handleSend();
+    }
+  };
 
-    const shouldShowAvatar = (currentMessage: Message, index: number) => {
-        if (index === 0) return true;
-        const prevMessage = messages[index - 1];
-        return prevMessage.role !== currentMessage.role;
-    };
+  const toggleCanvas = (minimize: boolean) => {
+    setIsCanvasMinimized(minimize);
+  };
 
-    return (
-        <main className="flex flex-col h-screen bg-black">
-            <div className="max-w-3xl mx-auto w-full h-full flex flex-col">
-                {/* Header - Simplified */}
-                <header className="p-3 border-b border-gray-800 bg-black/95 sticky top-0 z-10">
-                    {/*<h1 className="text-center text-lg font-semibold bg-gradient from-blue-400 to-purple-400 bg-clip-text text-transparent">*/}
-                    {/*    AI Workbench*/}
-                    {/*</h1>*/}
-                    {/*<button*/}
-                    {/*    onClick={() => setAudioEnabled(prev => !prev)}*/}
-                    {/*    className={`p-1.5 rounded-lg transition-all ${*/}
-                    {/*        audioEnabled*/}
-                    {/*            ? 'bg-blue-600 text-white'*/}
-                    {/*            : 'bg-gray-800 text-gray-400 hover:text-white'*/}
-                    {/*    }`}*/}
-                    {/*    title={audioEnabled ? "Disable audio" : "Enable audio"}*/}
-                    {/*>*/}
-                    {/*    {audioEnabled ? '🔊' : '🔇'}*/}
-                    {/*</button>*/}
-                    <div className="flex items-center justify-between">
-                        <div className="w-8" />  {/* spacer */}
-                        <h1 className="text-center text-lg font-semibold ...">AI Workbench</h1>
-                        <button
-                            onClick={() => setAudioEnabled(prev => !prev)}
-                            className={`p-1.5 rounded-lg transition-all ${
-                                audioEnabled
-                                    ? 'bg-blue-600 text-white'
-                                    : 'bg-gray-800 text-gray-400 hover:text-white'
-                            }`}
-                            title={audioEnabled ? "Disable audio" : "Enable audio"}
-                        >
-                            {audioEnabled ? '🔊' : '🔇'}
-                        </button>
-                    </div>
-                    {isLoading && (
-                        <div className="text-center mt-1">
-                            <span className="text-xs text-gray-500 animate-pulse">AI is thinking...</span>
-                        </div>
-                    )}
-                </header>
+  const toggleAudio = () => {
+    setAudioEnabled((prev) => !prev);
+  };
 
-                {/* Chat Area - Properly anchored */}
-                <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
-                    {messages.length === 0 ? (
-                        <div className="h-full flex items-center justify-center">
-                            <div className="text-center text-gray-500">
-                                <div className="text-4xl mb-2">💬</div>
-                                <p className="text-sm">Send a message to start</p>
-                                <p className="text-xs text-gray-600 mt-2">Press Enter to send</p>
-                            </div>
-                        </div>
-                    ) : (
-                        <div className="space-y-2 mt-auto">
-                            {messages.map((message, index) => (
-                                <ChatMessage
-                                    key={index}
-                                    message={message.content}
-                                    isAI={message.role === "assistant"}
-                                    timestamp={message.timestamp}
-                                    showDateSeparator={shouldShowDateSeparator(message, index)}
-                                    showAvatar={shouldShowAvatar(message, index)}
-                                    isConsecutive={index > 0 && messages[index - 1].role === message.role}
-                                    isLoading={message.isStreaming && message.content === ""}
-                                />
-                            ))}
-                            <div ref={messagesEndRef} />
-                        </div>
-                    )}
-                </div>
+  return (
+    <div className="flex h-screen overflow-hidden bg-[#0f111a] text-[#f8fafc] font-sans">
+      <Sidebar
+        sessions={sessions}
+        activeSessionId={sessionId}
+        onSelectSession={loadSession}
+        onNewChat={handleNewChat}
+        isBackendAvailable={isBackendAvailable}
+      />
 
-                {/* Input Area - Subtle and non-dominant */}
-                <footer className="p-3 border-t border-gray-800 bg-black/95">
-                    <div className="flex gap-2 items-end bg-gray-900/50 rounded-xl p-2 focus-within:ring-1 focus-within:ring-blue-500/50 transition-all">
-        <textarea
-            ref={inputRef}
-            placeholder="Send a message..."
-            className="flex-1 bg-transparent border-0 text-white text-sm resize-none outline-none font-sans max-h-24"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            disabled={isLoading}
-            rows={1}
-            style={{
-                height: textAreaHeight,
-                overflowY: 'auto'
-            }}
-        />
-                        <button
-                            onClick={handleSend}
-                            disabled={isLoading || !input.trim()}
-                            className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all
-                ${isLoading || !input.trim()
-                                ? 'bg-gray-700 text-gray-400 cursor-not-allowed'
-                                : 'bg-blue-600 text-white hover:bg-blue-700'
-                            }`}
-                        >
-                            {isLoading ? (
-                                <div className="flex items-center gap-1">
-                                    <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                                    <span>Send</span>
-                                </div>
-                            ) : (
-                                'Send'
-                            )}
-                        </button>
-                    </div>
+      <div className="app-workspace">
+        {/* Restore Canvas Button */}
+        <button
+          className="restore-canvas-trigger"
+          id="restoreCanvasBtn"
+          style={{ display: isCanvasMinimized ? "block" : "none" }}
+          onClick={() => toggleCanvas(false)}
+        >
+          👁️ Restore Canvas
+        </button>
 
-                    {/* Cleaner hint text - less crowded */}
-                    <div className="text-center text-xs text-gray-600 mt-2">
-                        <span>⏎ Enter to send</span>
-                        <span className="mx-2">•</span>
-                        <span>⇧ Shift+Enter for new line</span>
-                        <span className="mx-2">•</span>
-                        <span>🤖 AI may make mistakes</span>
-                    </div>
-                </footer>
+        {/* Chat Panel */}
+        <div className="chat-panel" id="chatPanel">
+          <header className="top-bar">
+            <div className="top-bar-left">
+              <div className={`status-pill ${!isBackendAvailable ? "border-red-500" : ""}`}>
+                <div className={`status-dot ${!isBackendAvailable ? "bg-red-500 shadow-red-500" : ""}`}></div>
+                {isBackendAvailable ? "Ollama: Connected" : "⚠️ Backend Unavailable"}
+              </div>
             </div>
-        </main>
-    );
+            <div className="top-bar-right">
+              <div
+                className={`status-pill audio-toggle-wrapper ${
+                  audioEnabled ? "active" : ""
+                }`}
+                onClick={toggleAudio}
+              >
+                <span>
+                  {audioEnabled ? "🔊 Ambient Audio On" : "🔇 Ambient Audio Off"}
+                </span>
+                <div className="audio-wave-container">
+                  <div className="audio-bar"></div>
+                  <div className="audio-bar"></div>
+                  <div className="audio-bar"></div>
+                  <div className="audio-bar"></div>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <div className="conversation-thread">
+            {messages.length === 0 && !isLoading && (
+              <div className="h-full flex items-center justify-center">
+                <div className="text-center text-gray-500">
+                  <div className="text-4xl mb-2">💬</div>
+                  <p className="text-sm">Send a message to start</p>
+                  <p className="text-xs text-gray-600 mt-2">Press Enter to send</p>
+                  {!isBackendAvailable && (
+                    <p className="text-xs text-red-400 mt-4">
+                      ⚠️ Cannot connect to backend server. Please start the server at http://127.0.0.1:8000
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {messages.map((msg, idx) => (
+              <ChatMessage
+                key={idx}
+                message={msg.content}
+                isAI={msg.role === "assistant"}
+                timestamp={msg.timestamp}
+                isStreaming={msg.isStreaming}
+                showAvatar={idx === 0 || messages[idx - 1]?.role !== msg.role}
+                isConsecutive={idx > 0 && messages[idx - 1]?.role === msg.role}
+              />
+            ))}
+
+            {showToolIndicator && (
+              <div className="message assistant">
+                <div className="tool-indicator-box">
+                  <div className="tool-status-header">
+                    <span>⚙️</span> Processing your request...
+                  </div>
+                  <div className="skeleton-loader"></div>
+                  <div className="skeleton-loader short"></div>
+                </div>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+
+          <div className="input-frame">
+            <div className="input-box">
+              <input
+                ref={inputRef}
+                type="text"
+                placeholder={isBackendAvailable ? "Type your message..." : "⚠️ Backend not available"}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                disabled={isLoading || !isBackendAvailable}
+              />
+              <button 
+                className="send-btn" 
+                onClick={handleSend} 
+                disabled={isLoading || !input.trim() || !isBackendAvailable}
+              >
+                <svg viewBox="0 0 24 24">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+                </svg>
+              </button>
+            </div>
+            <div className="footer-desc">
+              AI Workbench Engine Framework v1.4 · Streaming Operations Contextualized
+            </div>
+          </div>
+        </div>
+
+        <ArtifactsPanel isMinimized={isCanvasMinimized} onToggleMinimize={toggleCanvas} />
+      </div>
+    </div>
+  );
 }

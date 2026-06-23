@@ -268,6 +268,11 @@ async def chat_stream_endpoint(message: Message):
 
     session_id = message.session_id or manager.create_session(system_instruction)
     messages_list = manager.get_llm_messages(session_id)
+    ''' print all the messages in messages_list for debugging '''
+    print("Start of messages_list:")
+    for i, msg in enumerate(messages_list):
+        writelog(f"Message {i}: {msg}", "info")
+    print("End of messages_list")
     writelog(f"Using session ID: {session_id}", "info")
 
     loop = asyncio.get_event_loop()
