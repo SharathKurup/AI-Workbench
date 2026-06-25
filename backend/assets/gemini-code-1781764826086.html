@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Workbench - Calm Interface</title>
+    <style>
+        :root {
+            --bg-main: #0f111a;       /* Deep obsidian canvas */
+            --bg-sidebar: #07090e;    /* Deep ground navigation anchor */
+            --bg-panel: #151924;      /* Soft structural surfaces */
+            --bg-artifact: #1b2030;   /* High-contrast context blocks */
+            --accent-teal: #00e5ff;   /* Dynamic electric teal */
+            --accent-teal-glow: rgba(0, 229, 255, 0.15);
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-muted: #475569;
+            --border-subtle: #1e2538;
+            --font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: var(--font-family);
+            background-color: var(--bg-main);
+            color: var(--text-primary);
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+        }
+
+        /* --- Workspace Architecture Split Panels --- */
+        .sidebar {
+            width: 280px;
+            background-color: var(--bg-sidebar);
+            border-right: 1px solid var(--border-subtle);
+            display: flex;
+            flex-direction: column;
+            padding: 24px 16px;
+            z-index: 10;
+            flex-shrink: 0;
+        }
+
+        .app-workspace {
+            flex: 1;
+            display: flex;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .chat-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background-color: var(--bg-main);
+            transition: filter 0.3s ease, opacity 0.3s ease;
+        }
+
+        /* Blur-In Transition Class triggered by Session Switching */
+        .workspace-blurring {
+            filter: blur(12px);
+            opacity: 0.4;
+        }
+
+        /* --- Left Sidebar Branding & Items --- */
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 24px;
+            padding-left: 8px;
+        }
+
+        .brand-icon {
+            width: 28px;
+            height: 28px;
+            background: linear-gradient(135deg, var(--accent-teal), #00b0ff);
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #07090e;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        .brand-text h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.3px; }
+        .brand-text span { font-size: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.8px; display: block; }
+
+        .new-chat-btn {
+            background-color: var(--bg-panel);
+            color: var(--text-primary);
+            border: 1px solid var(--border-subtle);
+            border-radius: 20px;
+            padding: 10px 16px;
+            font-size: 13px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: all 0.2s ease;
+            margin-bottom: 24px;
+        }
+        .new-chat-btn:hover {
+            border-color: var(--accent-teal);
+            color: var(--accent-teal);
+            box-shadow: 0 0 12px var(--accent-teal-glow);
+        }
+
+        .nav-section { margin-bottom: 28px; }
+        .section-title {
+            font-size: 11px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 1.2px;
+            margin-bottom: 12px;
+            padding-left: 8px;
+            font-weight: 600;
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 12px;
+            border-radius: 8px;
+            color: var(--text-secondary);
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-bottom: 4px;
+        }
+        .nav-item:hover, .nav-item.active {
+            background-color: var(--bg-panel);
+            color: var(--text-primary);
+        }
+        .nav-item.active {
+            border-left: 2px solid var(--accent-teal);
+            padding-left: 10px;
+        }
+        .nav-icon-label { display: flex; align-items: center; gap: 10px; }
+        .nav-meta { font-size: 11px; color: var(--text-muted); }
+
+        /* --- Top Bar Indicators & Audio Ripple --- */
+        .top-bar {
+            height: 64px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 32px;
+            border-bottom: 1px solid rgba(30, 37, 56, 0.4);
+        }
+        .top-bar-left, .top-bar-right { display: flex; align-items: center; gap: 12px; }
+
+        .status-pill {
+            background-color: var(--bg-sidebar);
+            border: 1px solid var(--border-subtle);
+            border-radius: 20px;
+            padding: 6px 14px;
+            font-size: 11px;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .status-dot {
+            width: 6px; height: 6px;
+            background-color: var(--accent-teal);
+            border-radius: 50%;
+            box-shadow: 0 0 8px var(--accent-teal);
+        }
+
+        /* Ambient Feed Audio Switch & Dynamic Wave Animation */
+        .audio-toggle-wrapper {
+            cursor: pointer;
+            user-select: none;
+        }
+        .audio-wave-container {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            height: 14px;
+            padding-left: 4px;
+        }
+        .audio-bar {
+            width: 2px;
+            height: 4px;
+            background-color: var(--text-muted);
+            border-radius: 1px;
+            transition: all 0.3s ease;
+        }
+        /* State alterations when toggled active */
+        .audio-toggle-wrapper.active .audio-bar {
+            background-color: var(--accent-teal);
+            animation: audioPulse 1.2s ease-in-out infinite alternate;
+        }
+        .audio-toggle-wrapper.active .audio-bar:nth-child(2) { animation-delay: 0.15s; }
+        .audio-toggle-wrapper.active .audio-bar:nth-child(3) { animation-delay: 0.3s; }
+        .audio-toggle-wrapper.active .audio-bar:nth-child(4) { animation-delay: 0.45s; }
+
+        @keyframes audioPulse {
+            0% { height: 4px; }
+            100% { height: 14px; box-shadow: 0 0 4px var(--accent-teal-glow); }
+        }
+
+        /* --- Conversation Thread Feed --- */
+        .conversation-thread {
+            flex: 1;
+            overflow-y: auto;
+            padding: 32px;
+            display: flex;
+            flex-direction: column;
+            gap: 28px;
+            width: 100%;
+            max-width: 850px;
+            margin: 0 auto;
+        }
+        .message { display: flex; flex-direction: column; gap: 6px; }
+        .message.user { align-items: flex-end; }
+        .message.assistant { align-items: flex-start; }
+
+        .message-bubble {
+            max-width: 85%;
+            padding: 14px 20px;
+            border-radius: 16px;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .user .message-bubble {
+            background-color: var(--bg-panel);
+            border: 1px solid var(--border-subtle);
+            border-bottom-right-radius: 4px;
+        }
+        .assistant .message-bubble { background: transparent; padding-left: 0; }
+
+        /* Elegant Streaming Token Wave Transitions */
+        .streaming-token {
+            display: inline;
+            opacity: 0;
+            transform: translateY(4px);
+            filter: blur(2px);
+            animation: waveTokenIn 0.25s cubic-bezier(0.215, 0.610, 0.355, 1) forwards;
+        }
+        @keyframes waveTokenIn {
+            to { opacity: 1; transform: translateY(0); filter: blur(0); }
+        }
+
+        /* Tool Activity Progress Container & Shimmer Skeletons */
+        .tool-indicator-box {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            background: rgba(30, 37, 56, 0.2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 12px;
+            padding: 14px;
+            margin-top: 6px;
+            width: 100%;
+            max-width: 500px;
+        }
+        .tool-status-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12px;
+            color: var(--accent-teal);
+        }
+        .skeleton-loader {
+            height: 8px;
+            border-radius: 4px;
+            background: linear-gradient(90deg, #151924 25%, #22293a 50%, #151924 75%);
+            background-size: 200% 100%;
+            animation: skeletonShimmer 1.8s infinite ease-in-out;
+        }
+        .skeleton-loader.short { width: 40%; }
+        @keyframes skeletonShimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+
+        /* Sleek Inline Base64 TTS Audio Player Widget */
+        .audio-player-widget {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background-color: var(--bg-panel);
+            border: 1px solid var(--border-subtle);
+            border-radius: 24px;
+            padding: 8px 16px;
+            margin-top: 12px;
+            min-width: 260px;
+            animation: playerReveal 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes playerReveal {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .play-pause-btn {
+            width: 28px; height: 28px;
+            border-radius: 50%;
+            background-color: var(--accent-teal);
+            border: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .play-pause-btn svg { fill: #07090e; width: 10px; height: 10px; }
+        .scrub-timeline-container {
+            flex: 1;
+            height: 4px;
+            background-color: var(--border-subtle);
+            border-radius: 2px;
+            position: relative;
+            cursor: pointer;
+        }
+        .scrub-progress {
+            width: 35%; height: 100%;
+            background-color: var(--accent-teal);
+            border-radius: 2px;
+        }
+        .time-stamp { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+        /* --- Footer Input Framework --- */
+        .input-frame { padding: 24px 32px; width: 100%; max-width: 850px; margin: 0 auto; }
+        .input-box {
+            background-color: var(--bg-panel);
+            border: 1px solid var(--border-subtle);
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            padding: 8px 8px 8px 18px;
+            transition: all 0.25s ease;
+        }
+        .input-box:focus-within {
+            border-color: var(--accent-teal);
+            box-shadow: 0 0 0 1px var(--accent-teal), 0 8px 24px rgba(0,0,0,0.2);
+        }
+        .input-box input {
+            flex: 1; background: transparent; border: none;
+            color: var(--text-primary); font-size: 14px; outline: none;
+            transition: placeholder 0.2s ease;
+        }
+
+        .send-btn {
+            background-color: var(--accent-teal); border: none;
+            width: 36px; height: 36px; border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer; transition: transform 0.15s ease;
+        }
+        .send-btn:hover { transform: scale(1.03); }
+        .send-btn svg { fill: #07090e; width: 16px; height: 16px; }
+        .footer-desc { text-align: center; font-size: 11px; color: var(--text-muted); margin-top: 10px; }
+
+        /* --- Artifacts Preview Panel (Right Side Panel) --- */
+        .artifacts-canvas {
+            width: 520px;
+            background-color: var(--bg-sidebar);
+            border-left: 1px solid var(--border-subtle);
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            transform: translateX(0);
+        }
+        /* Minimized State Utilities */
+        .artifacts-canvas.minimized {
+            width: 0px;
+            transform: translateX(100%);
+            border-left: none;
+        }
+
+        .canvas-header {
+            height: 64px; padding: 0 24px;
+            display: flex; align-items: center; justify-content: space-between;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+        .canvas-title-group { display: flex; align-items: center; gap: 8px; }
+        .canvas-title-group h3 { font-size: 13px; font-weight: 600; }
+        .canvas-tag {
+            background-color: var(--bg-panel); border: 1px solid var(--border-subtle);
+            font-size: 10px; color: var(--accent-teal); padding: 2px 8px; border-radius: 10px;
+        }
+        .canvas-actions { display: flex; gap: 8px; }
+        .canvas-control-btn {
+            background: transparent; border: 1px solid var(--border-subtle);
+            color: var(--text-secondary); font-size: 11px; padding: 5px 12px;
+            border-radius: 6px; cursor: pointer; transition: all 0.15s ease;
+        }
+        .canvas-control-btn:hover { border-color: var(--text-secondary); color: var(--text-primary); }
+
+        .canvas-body { flex: 1; padding: 24px; overflow-y: auto; }
+        
+        /* Map View Specific UI Mockup Framework (OSRM / Leaflet Blueprint) */
+        .map-view-blueprint {
+            background-color: var(--bg-artifact);
+            border: 1px solid var(--border-subtle);
+            border-radius: 12px;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .map-viewport-mock {
+            flex: 1;
+            background-color: #121620;
+            position: relative;
+            background-image: radial-gradient(rgba(0, 229, 255, 0.08) 1px, transparent 0);
+            background-size: 24px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        /* Simulated GeoJSON Route Overlay Vector Graphics */
+        .mock-route-svg {
+            position: absolute;
+            width: 80%; height: 60%;
+            stroke: var(--accent-teal);
+            stroke-width: 3;
+            fill: none;
+            stroke-dasharray: 800;
+            stroke-dashoffset: 800;
+            animation: drawRoute 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+        @keyframes drawRoute {
+            to { stroke-dashoffset: 0; }
+        }
+
+        .map-pin {
+            position: absolute;
+            background-color: #00b0ff;
+            width: 10px; height: 10px; border-radius: 50%;
+            box-shadow: 0 0 12px #00b0ff;
+        }
+        .map-pin.start { top: 70%; left: 20%; }
+        .map-pin.end { top: 25%; left: 75%; background-color: var(--accent-teal); box-shadow: 0 0 12px var(--accent-teal); }
+
+        .map-metadata-drawer {
+            background-color: var(--bg-panel);
+            border-top: 1px solid var(--border-subtle);
+            padding: 16px;
+        }
+        .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+        .meta-row span:last-child { color: var(--accent-teal); font-weight: 500; }
+
+        /* Floating Restore Canvas Trigger Tab */
+        .restore-canvas-trigger {
+            position: absolute; right: 24px; top: 16px;
+            background-color: var(--bg-panel); border: 1px solid var(--accent-teal);
+            color: var(--accent-teal); padding: 8px 16px; border-radius: 20px;
+            font-size: 12px; cursor: pointer; display: none; z-index: 5;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Left Sidebar: Structural Navigation Frames -->
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-icon">✦</div>
+            <div class="brand-text">
+                <h1>AI Workbench</h1>
+                <span>System Operations</span>
+            </div>
+        </div>
+
+        <button class="new-chat-btn" onclick="triggerStreamingDemo()">
+            <span>+</span> New Conversation
+        </button>
+
+        <!-- Explicit Context Group 1: Generated Artifact Assets -->
+        <div class="nav-section">
+            <div class="section-title">Saved Artifacts</div>
+            <div class="nav-item active" onclick="simulateArtifactSwitch('weekend_ride.json', 'Map Route')">
+                <div class="nav-icon-label">🗺️ <span>weekend_ride.json</span></div>
+                <div class="nav-meta">route</div>
+            </div>
+            <div class="nav-item" onclick="simulateArtifactSwitch('tasks.html', 'Dashboard')">
+                <div class="nav-icon-label">📊 <span>tasks.html</span></div>
+                <div class="nav-meta">layout</div>
+            </div>
+        </div>
+
+        <!-- Explicit Context Group 2: Session Manager Past Logs -->
+        <div class="nav-section">
+            <div class="section-title">Past Conversations</div>
+            <div class="nav-item" onclick="triggerSessionSwitch(this, 'Route Optimization Engine')">
+                <div class="nav-icon-label">💬 <span>Route Optimization...</span></div>
+                <div class="nav-meta">2h ago</div>
+            </div>
+            <div class="nav-item" onclick="triggerSessionSwitch(this, 'Code Refactor Automation')">
+                <div class="nav-icon-label">💬 <span>Code Refactor Auto...</span></div>
+                <div class="nav-meta">Yesterday</div>
+            </div>
+            <div class="nav-item" onclick="triggerSessionSwitch(this, 'TTS Audio Format Tuning')">
+                <div class="nav-icon-label">💬 <span>TTS Audio Format...</span></div>
+                <div class="nav-meta">Jun 15</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Dynamic Application Window Grid -->
+    <div class="app-workspace">
+        <button class="restore-canvas-trigger" id="restoreCanvasBtn" onclick="toggleCanvas(false)">
+            👁️ Restore Map Canvas
+        </button>
+        
+        <!-- Main Chat Operations View Frame -->
+        <div class="chat-panel" id="chatPanel">
+            <header class="top-bar">
+                <div class="top-bar-left">
+                    <div class="status-pill">
+                        <div class="status-dot"></div>
+                        Ollama: Connected
+                    </div>
+                </div>
+                <div class="top-bar-right">
+                    <!-- Ambient Feedback Control Trigger Configuration -->
+                    <div class="status-pill audio-toggle-wrapper active" id="ambientAudioToggle" onclick="toggleAmbientAudio()">
+                        <span id="audioStatusText">🔊 Ambient Audio On</span>
+                        <div class="audio-wave-container">
+                            <div class="audio-bar"></div>
+                            <div class="audio-bar"></div>
+                            <div class="audio-bar"></div>
+                            <div class="audio-bar"></div>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Conversation Message Stream Frame Container -->
+            <div class="conversation-thread" id="chatThread">
+                <div class="message user">
+                    <div class="message-bubble">
+                        Calculate a localized bicycle path loop within Pimpri-Chinchwad containing active radar alerts and localized weather profiles.
+                    </div>
+                </div>
+
+                <div class="message assistant">
+                    <!-- Dynamic Tool Activity Progress with Shimmer Skeletons -->
+                    <div class="tool-indicator-box" id="mockToolBlock">
+                        <div class="tool-status-header">
+                            <span>⚙️</span> Invoking system execution mesh: <strong>OSRM Router Engine</strong>...
+                        </div>
+                        <div class="skeleton-loader"></div>
+                        <div class="skeleton-loader short"></div>
+                    </div>
+                    
+                    <!-- Core Text Anchor Output Element -->
+                    <div class="message-bubble" id="streamingTarget">
+                        <!-- Content dynamically populates here via stream function -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom Persistent Control Bar Input Area -->
+            <div class="input-frame">
+                <div class="input-box">
+                    <input type="text" id="workbenchInput" placeholder="Loading available engine contextual triggers...">
+                    <button class="send-btn" onclick="triggerStreamingDemo()">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
+                        </svg>
+                    </button>
+                </div>
+                <div class="footer-desc">
+                    AI Workbench Engine Framework v1.4 · Streaming Operations Contextualized
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Side Interactive Visual Workspace Artifact Canvas Panel -->
+        <section class="artifacts-canvas" id="canvasPanel">
+            <header class="canvas-header">
+                <div class="canvas-title-group">
+                    <h3 id="canvasTitleText">weekend_ride.json</h3>
+                    <span class="canvas-tag" id="canvasTagText">Map Route</span>
+                </div>
+                <div class="canvas-actions">
+                    <button class="canvas-control-btn" onclick="toggleCanvas(true)">Minimize Panel</button>
+                </div>
+            </header>
+            
+            <div class="canvas-body">
+                <!-- Spatial Routing Component Template View Block -->
+                <div class="map-view-blueprint">
+                    <div class="map-viewport-mock">
+                        <div class="map-pin start"></div>
+                        <div class="map-pin end"></div>
+                        <svg class="mock-route-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+                            <path d="M 20 70 Q 40 30, 50 60 T 75 25" />
+                        </svg>
+                        <div style="position: absolute; bottom: 12px; left: 12px; background: rgba(7,9,14,0.8); padding: 6px 10px; border-radius: 4px; font-size: 11px; border: 1px solid var(--border-subtle)">
+                            🗺️ OSRM Layer Blueprint Enabled
+                        </div>
+                    </div>
+                    <div class="map-metadata-drawer">
+                        <div class="meta-row">
+                            <span>Target Path Length:</span>
+                            <span>24.8 km Loop</span>
+                        </div>
+                        <div class="meta-row">
+                            <span>Primary Systemic Alerts:</span>
+                            <span>Light Rain (Pimpri Sector 4)</span>
+                        </div>
+                        <div class="meta-row">
+                            <span>Data Sources Gathered:</span>
+                            <span>OSRM API, Tomorrow API</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </div>
+
+    <!-- Micro-Interactions Execution Script Engine Block -->
+    <script>
+        // Rotating Contextual Placeholder Text Bank Configuration
+        const operationalPlaceholders = [
+            "Ask about cross-module metrics updates...",
+            "Analyze localized routing matrices using OSRM...",
+            "Synthesize new UI assets via file_io blocks...",
+            "Run automated codebase telemetry audits..."
+        ];
+        let placeholderIndex = 0;
+
+        function rotateInputPlaceholder() {
+            const el = document.getElementById('workbenchInput');
+            if (el) {
+                el.placeholder = operationalPlaceholders[placeholderIndex];
+                placeholderIndex = (placeholderIndex + 1) % operationalPlaceholders.length;
+            }
+        }
+        setInterval(rotateInputPlaceholder, 5000);
+        rotateInputPlaceholder();
+
+        // Blur-In Session Reload Animation Engine Mockup
+        function triggerSessionSwitch(element, targetSessionTitle) {
+            const chatPanel = document.getElementById('chatPanel');
+            
+            // Highlight current selection item
+            document.querySelectorAll('.nav-section .nav-item').forEach(i => i.classList.remove('active'));
+            element.classList.add('active');
+
+            // Apply blur block
+            chatPanel.classList.add('workspace-blurring');
+
+            setTimeout(() => {
+                // Change context content mock setup
+                document.getElementById('streamingTarget').innerHTML = `Loaded session state profile data for transaction <strong>"${targetSessionTitle}"</strong>. All historical vectors and conversational trees are completely initialized within memory arrays.`;
+                document.getElementById('mockToolBlock').style.display = "none";
+                
+                // Clear out blur state slowly
+                chatPanel.classList.remove('workspace-blurring');
+            }, 450);
+        }
+
+        // Artifact Switch View Matrix Configuration
+        function simulateArtifactSwitch(fileName, fileType) {
+            document.getElementById('canvasTitleText').innerText = fileName;
+            document.getElementById('canvasTagText').innerText = fileType;
+        }
+
+        // Minimize / Maximize Right Panel Layout Functions
+        function toggleCanvas(shouldMinimize) {
+            const canvas = document.getElementById('canvasPanel');
+            const restoreBtn = document.getElementById('restoreCanvasBtn');
+            if (shouldMinimize) {
+                canvas.classList.add('minimized');
+                restoreBtn.style.display = 'block';
+            } else {
+                canvas.classList.remove('minimized');
+                restoreBtn.style.display = 'none';
+            }
+        }
+
+        // Ambient Audio State Controller Toggle
+        let isAudioAmbientActive = true;
+        function toggleAmbientAudio() {
+            const toggle = document.getElementById('ambientAudioToggle');
+            const txt = document.getElementById('audioStatusText');
+            isAudioAmbientActive = !isAudioAmbientActive;
+            
+            if (isAudioAmbientActive) {
+                toggle.classList.add('active');
+                txt.innerText = "🔊 Ambient Audio On";
+            } else {
+                toggle.classList.remove('active');
+                txt.innerText = "🔇 Ambient Audio Off";
+            }
+        }
+
+        // Smooth Word Token Wave Streaming Animation Implementation Loop
+        const sampleTextStream = "I have successfully compiled localized telemetry data vectors across Pimpri-Chinchwad. The OSRM routing mesh has isolated a high-efficiency transit cycle loop that successfully circumvents current convective rain grid cells identified by weather service tracking layers.";
+
+        function triggerStreamingDemo() {
+            const target = document.getElementById('streamingTarget');
+            const toolBlock = document.getElementById('mockToolBlock');
+            
+            target.innerHTML = "";
+            toolBlock.style.display = "flex";
+
+            // Simulate backend delay before stream outputs
+            setTimeout(() => {
+                toolBlock.style.display = "none";
+                const words = sampleTextStream.split(" ");
+                let currentWordIndex = 0;
+
+                function appendWordWithWaveEffect() {
+                    if (currentWordIndex < words.length) {
+                        const tokenSpan = document.createElement('span');
+                        tokenSpan.className = 'streaming-token';
+                        tokenSpan.innerHTML = words[currentWordIndex] + " ";
+                        target.appendChild(tokenSpan);
+                        
+                        currentWordIndex++;
+                        setTimeout(appendWordWithWaveEffect, 60); // Matches token speed settings 
+                    } else {
+                        // Execution finalized -> Append local memory cached inline audio player widget
+                        if (isAudioAmbientActive) {
+                            injectClientCachedAudioWidget();
+                        }
+                    }
+                }
+                appendWordWithWaveEffect();
+            }, 1200);
+        }
+
+        // Client-side Memory Audio Cache Replay Widget Injection Implementation
+        function injectClientCachedAudioWidget() {
+            const target = document.getElementById('streamingTarget').parentElement;
+            
+            // Safeguard against duplicate instance structures
+            const existingPlayer = target.querySelector('.audio-player-widget');
+            if (existingPlayer) existingPlayer.remove();
+
+            const playerHTML = `
+                <div class="audio-player-widget">
+                    <button class="play-pause-btn">
+                        <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                    </button>
+                    <div class="scrub-timeline-container">
+                        <div class="scrub-progress"></div>
+                    </div>
+                    <span class="time-stamp">0:04 / 0:12</span>
+                </div>
+            `;
+            target.insertAdjacentHTML('beforeend', playerHTML);
+        }
+
+        // Bootstrapping automatic trigger run upon creation
+        window.onload = () => { triggerStreamingDemo(); };
+    </script>
+</body>
+</html>

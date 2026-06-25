@@ -6,7 +6,14 @@ from fastapi import FastAPI
 import uvicorn
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
-from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability
+from ollama_config import (
+    is_ollama_running,
+    start_ollama_server,
+    cleanup_ollama,
+    check_model_capability,
+    warm_up_model_with_retries,
+)
+from app_state import readiness, ReadyState
 from prompts.prompt import getPrompts
 from parser import parse_calls
 from response_parser import parse_model_response
@@ -17,32 +24,78 @@ from session_manager import SessionManager
 from fastapi.responses import StreamingResponse
 import asyncio
 import json
-from tts import speak_raw, extract_tts,speak
+from tts import speak_raw, extract_tts, speak
 import base64
 from fastapi.responses import Response
 from contextlib import asynccontextmanager
 
+MODEL_NAME = config.MODEL_NAME
+
+
+async def initialize_backend():
+    """Runs once at startup, in the background."""
+    global is_tool, system_instruction, ollama_tools
+
+    try:
+        # 1. Ollama daemon
+        writelog("Step 1: Starting Ollama server...", "info")
+        if not is_ollama_running():
+            writelog("Ollama server is not running. Attempting to start it...", "warning")
+            if not start_ollama_server():
+                raise RuntimeError("Failed to start Ollama server.")
+            writelog("Ollama server is up and running.", "info")
+        else:
+            writelog("Ollama server is already running.", "info")
+        readiness.ollama_running = True
+        readiness.state = ReadyState.WARMING_UP
+
+        # 2. Model warm-up
+        # writelog(f"Step 2: Warming up model '{MODEL_NAME}'...", "info")
+        # warmup_success = await warm_up_model_with_retries(
+        #     MODEL_NAME,
+        #     retries=3,
+        #     delay_seconds=3
+        # )
+        #
+        # if warmup_success:
+        #     writelog("Model warmup completed successfully.", "info")
+        #     readiness.model_loaded = True
+        #     readiness.state = ReadyState.READY
+        # else:
+        #     # Model failed to warm up, but we can still run in degraded mode
+        #     # The model might still work on first user request (lazy loading)
+        #     writelog("Model warmup failed. Running in degraded mode - first request may be slow.", "warning")
+        #     readiness.model_loaded = False
+        #     readiness.state = ReadyState.DEGRADED
+        #     readiness.error = "Model warmup failed but server is running in degraded mode"
+
+        # 3. Resolve capability + build system prompt + tool list
+        writelog("Step 3: Configuring model capabilities...", "info")
+        is_tool = check_model_capability(MODEL_NAME)
+        system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
+        ollama_tools = get_ollama_tools() if is_tool else None
+
+        if readiness.state == ReadyState.READY:
+            writelog("Backend fully ready.", "info")
+        else:
+            writelog("Backend running in degraded mode.", "warning")
+
+    except Exception as e:
+        readiness.error = str(e)
+        readiness.state = ReadyState.FAILED
+        writelog(f"Backend initialization failed: {e}", "error")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    if not is_ollama_running():
-        writelog("Ollama server is not running. Attempting to start it...", "warning")
-        if not start_ollama_server():
-            writelog("Failed to start Ollama server. Exiting.", "error")
-            raise RuntimeError("Failed to start Ollama server")
-        writelog("Ollama server is up and running.", "info")
-    else:
-        writelog("Ollama server is already running.", "info")
-
-    yield  # app runs here
-
-    # Shutdown
+    asyncio.create_task(initialize_backend())
+    yield
     cleanup_ollama()
     writelog("Application shutdown complete.", "info")
 
+
 app = FastAPI(lifespan=lifespan)
 
-# 1. Define who is allowed to talk to your API
 origins = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -57,25 +110,22 @@ app.add_middleware(
     expose_headers=["X-Session-Id"]
 )
 
-MODEL_NAME = config.MODEL_NAME
-is_tool = check_model_capability(MODEL_NAME)
-system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
-ollama_tools = get_ollama_tools() if is_tool else None
-# Session manager for persistent sessions
+# Placeholders until initialize_backend() completes
+is_tool = False
+system_instruction = ""
+ollama_tools = None
 manager = SessionManager()
 
 def process_native_tool_calls(response):
     """Extract tool calls from native Ollama response"""
-    tool_calls = getattr(response, "tool_calls", None)  # response is message dict
+    tool_calls = getattr(response, "tool_calls", None)
     if not tool_calls:
         tool_calls = response.get("tool_calls") if isinstance(response, dict) else None
     return tool_calls or None
 
 def build_tool_message(results, combined_response, user_input):
     if is_tool:
-        # Native tool calling — Ollama expects role: tool with tool_name
         if len(results) > 1:
-            # Multiple tools — send separate tool messages
             return [
                 {
                     "role": "tool",
@@ -91,7 +141,6 @@ def build_tool_message(results, combined_response, user_input):
                 "content": results[0]["formatted"]
             }
     else:
-        # XML mode — use system role with instruction
         if len(results) > 1:
             instruction = f"Combine the information into a clear, structured response for: {user_input}"
         else:
@@ -111,20 +160,19 @@ def process_tool_calls(content):
     return None
 
 def chat_loop(user_input, messages_list, session_id: str | None = None):
-    # persist user message first
     messages_list.append({"role": "user", "content": user_input})
     if session_id:
         manager.append_message(session_id, "user", user_input)
 
     max_iterations = 5
     iteration = 0
-    
+    content = ""
+
     while True:
         if iteration >= max_iterations:
             writelog(f"Max tool iterations ({max_iterations}) reached, forcing stop", "warning")
             return content
 
-        # Validate messages_list before sending to the model
         for m in messages_list:
             c = m.get("content")
             if not isinstance(c, str):
@@ -134,12 +182,10 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
         response = chat_with_model(MODEL_NAME, messages_list, tools=ollama_tools)
         content = response.get("content", "")
 
-        # Parse response into tts and display parts
         parsed = parse_model_response(content)
         display = parsed.display.strip() if parsed.display else ""
         tts_text = parsed.tts
 
-        # Append assistant display-only message to the local messages list
         messages_list.append({"role": "assistant", "content": display})
         if session_id:
             manager.append_message(session_id, "assistant", display, tts=tts_text)
@@ -173,7 +219,6 @@ async def stream_response(content: str):
         display_content, tts_content = extract_tts(content)
         if not display_content:
             display_content = content
-        # Hard fallback strip
         display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
         display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
 
@@ -183,7 +228,6 @@ async def stream_response(content: str):
     else:
         display_content = content
 
-    # Stream display content
     words = display_content.split(" ")
     for i, word in enumerate(words):
         chunk = word if i == len(words) - 1 else word + " "
@@ -191,7 +235,6 @@ async def stream_response(content: str):
         yield f"data: {data}\n\n"
         await asyncio.sleep(0.05)
 
-    # Wait for TTS and embed audio in done event
     audio_b64 = None
     if tts_task:
         audio_bytes = await tts_task
@@ -205,21 +248,20 @@ def main():
     """Console-based chat interface"""
     print("Welcome to the AI Workbench!")
     print("Type 'exit' or 'quit' to end the conversation.\n")
-    
-    # Create a separate message list for console session
+
     session_id = manager.create_session(system_instruction)
     console_messages = manager.get_llm_messages(session_id)
     writelog(f"Console session started: {session_id}", "info")
-    
+
     while True:
         user_input = input("\nYou: ").strip()
         if user_input.lower() in ['exit', 'quit']:
             print("Goodbye!")
             break
-        
+
         if not user_input:
             continue
-        
+
         try:
             response = chat_loop(user_input, console_messages, session_id)
             print(f"\nAssistant: {response}")
@@ -230,7 +272,31 @@ def main():
 # FastAPI endpoints
 @app.get("/health")
 def health():
+    """Lightweight liveness check — confirms the FastAPI process itself
+    is up and responding. Does NOT confirm Ollama/model readiness; use
+    /ready for that.
+    """
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness check with detailed state."""
+    state_dict = readiness.to_dict()
+    # Add a user-friendly message
+    if state_dict["state"] == ReadyState.STARTING:
+        state_dict["message"] = "Backend is starting up..."
+    elif state_dict["state"] == ReadyState.WARMING_UP:
+        state_dict["message"] = f"Warming up model '{MODEL_NAME}'..."
+    elif state_dict["state"] == ReadyState.READY:
+        state_dict["message"] = "Backend is fully ready"
+    elif state_dict["state"] == ReadyState.DEGRADED:
+        state_dict["message"] = "Backend running in degraded mode - model may load on first request"
+    elif state_dict["state"] == ReadyState.FAILED:
+        state_dict["message"] = f"Backend failed: {state_dict.get('error', 'Unknown error')}"
+    
+    return state_dict
+
 
 class Message(BaseModel):
     content: str
@@ -245,7 +311,7 @@ def chat_endpoint(message: Message):
     session_id = message.session_id or manager.create_session(system_instruction)
     writelog(f"Using session ID: {session_id}", "info")
     messages_list = manager.get_llm_messages(session_id)
-    
+
     try:
         response = chat_loop(user_input, messages_list, session_id)
         return {
@@ -268,7 +334,6 @@ async def chat_stream_endpoint(message: Message):
 
     session_id = message.session_id or manager.create_session(system_instruction)
     messages_list = manager.get_llm_messages(session_id)
-    ''' print all the messages in messages_list for debugging '''
     print("Start of messages_list:")
     for i, msg in enumerate(messages_list):
         writelog(f"Message {i}: {msg}", "info")
@@ -281,7 +346,7 @@ async def chat_stream_endpoint(message: Message):
         content = await loop.run_in_executor(None, chat_loop, user_input, messages_list, session_id)
 
         return StreamingResponse(
-            stream_response(content), 
+            stream_response(content),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -293,7 +358,7 @@ async def chat_stream_endpoint(message: Message):
         writelog(f"Error in chat stream endpoint: {str(e)}", "error")
         error_data = json.dumps({"token": f"Error: {str(e)}", "done": True})
         return StreamingResponse(
-            (f"data: {error_data}\n\n" for _ in range(1)), 
+            (f"data: {error_data}\n\n" for _ in range(1)),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
@@ -327,13 +392,6 @@ def sessions_endpoint():
     return {"sessions": manager.list_sessions()}
 
 if __name__ == "__main__":
-    if not is_ollama_running():
-        writelog("Ollama server is not running. Attempting to start it...", "warning")
-        if not start_ollama_server():
-            writelog("Failed to start Ollama server. Exiting.", "error")
-            exit(1)
-        writelog("Ollama server is up and running.", "info")
-    
     atexit.register(cleanup_ollama)
-    uvicorn.run(app, host="0.0.0.0", port=8000)
-    # main()
+    # uvicorn.run(app, host="0.0.0.0", port=8000)
+    main()
