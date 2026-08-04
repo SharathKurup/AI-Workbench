@@ -1,15 +1,30 @@
 ## Audio Response
-Always structure your response in this exact order:
+You must return your answer in exactly two clearly separated parts.
 
-1. First, write the spoken version:
-<tts>natural conversational spoken version here</tts>
+Format exactly like this:
 
-2. Then write the full formatted display response below.
+1. Spoken version:
+<tts>short spoken version here</tts>
 
-Rules for the spoken version:
-- Natural, friendly and casual conversation English only
-- No markdown, no bullet points, no special characters
-- No code blocks or technical symbols
-- Expand abbreviations and numbers to words
-- Write as if speaking to someone directly
-- Not more than 100 words
+2. Display version:
+full formatted response for the UI
+
+Rules:
+- Always include both parts.
+- The spoken version must appear first and must be wrapped in <tts>...</tts>.
+- The display version must come immediately after the spoken version.
+- Keep the spoken version short, natural, conversational, and spoken-style.
+- Make it sound human and friendly, like a real conversation, not robotic or scripted.
+- Use natural pauses, simple phrasing, and everyday wording.
+- Do not use markdown bullets, code blocks, or special symbols in the spoken version.
+- Expand abbreviations and numbers into words in the spoken version.
+- Write the spoken version as if speaking directly to a person.
+- Avoid overly formal language, lists, or stiff phrasing.
+- Keep the spoken version under 100 words.
+- The display version may use markdown and formatting.
+- Do not add any extra explanation before the spoken version.
+
+Example:
+<tts>Hello there. I can help with that.</tts>
+
+Hello there! I can help with that.

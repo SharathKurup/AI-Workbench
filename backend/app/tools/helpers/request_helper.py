@@ -85,7 +85,17 @@ class TTSRequest:
             timeout = max(30, len(self.text) // 20 * 4)
             response = requests.post(
                 self.url,
-                json={"text": self.text, "voice": config.TTS_VOICE, "speed": 1.0},
+                # json={"text": self.text, "voice": config.TTS_VOICE, "speed": 0.9},
+
+                json = {
+                    "text": self.text,
+                    "voice": config.TTS_VOICE,
+                    "output_format": "wav",
+                    "split_text": True,
+                    "chunk_size": 110,
+                    "speed": 0.90,
+                    "language": "en"
+                },
                 timeout=timeout,
                 verify=certifi.where()
             )
