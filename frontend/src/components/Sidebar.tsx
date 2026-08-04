@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 
 interface Session {
   session_id: string;
@@ -13,6 +13,8 @@ interface SidebarProps {
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
+  onSessionDeleted?: () => void;
+  onRequestDeleteSession?: (sessionId: string) => void;
   isBackendAvailable?: boolean;
 }
 
@@ -21,8 +23,32 @@ export default function Sidebar({
   activeSessionId,
   onSelectSession,
   onNewChat,
+  onSessionDeleted,
+  onRequestDeleteSession,
   isBackendAvailable = true,
 }: SidebarProps) {
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  const handleDelete = async (sessionId: string) => {
+    if (!isBackendAvailable) return;
+
+    try {
+      const res = await fetch("http://127.0.0.1:8000/sessions/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+
+      if (!res.ok) throw new Error("Delete failed");
+      setPendingDeleteId(null);
+      setOpenMenuId(null);
+      if (onSessionDeleted) onSessionDeleted();
+    } catch (error) {
+      console.error("Failed to delete session", error);
+      setPendingDeleteId(null);
+    }
+  };
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -62,14 +88,45 @@ export default function Sidebar({
             <div
               key={session.session_id}
               className={`nav-item ${session.session_id === activeSessionId ? "active" : ""}`}
-              onClick={() => onSelectSession(session.session_id)}
             >
-              <div className="nav-icon-label">
+              <div
+                className="nav-icon-label"
+                onClick={() => onSelectSession(session.session_id)}
+                style={{ flex: 1, minWidth: 0 }}
+              >
                 <span>💬</span>
                 <span>{session.title || "Untitled"}</span>
               </div>
-              <div className="nav-meta">
-                {new Date(session.updated_at).toLocaleDateString()}
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <div className="nav-meta">
+                  {new Date(session.updated_at).toLocaleDateString()}
+                </div>
+                <div className="session-menu-wrapper">
+                  <button
+                    className="session-menu-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenMenuId(openMenuId === session.session_id ? null : session.session_id);
+                    }}
+                    aria-label={`Session options for ${session.title || "Untitled"}`}
+                  >
+                    ⋯
+                  </button>
+                  {openMenuId === session.session_id && (
+                    <div className="session-menu">
+                      <button
+                        className="session-menu-item danger"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId(null);
+                          if (onRequestDeleteSession) onRequestDeleteSession(session.session_id);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ))

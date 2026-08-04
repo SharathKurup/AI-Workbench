@@ -28,6 +28,7 @@ export default function Home() {
   const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
   const [showToolIndicator, setShowToolIndicator] = useState(false);
   const [isBackendAvailable, setIsBackendAvailable] = useState(true);
+  const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -117,6 +118,42 @@ export default function Home() {
     setIsLoading(false);
     setShowToolIndicator(false);
     inputRef.current?.focus();
+  };
+
+  const refreshSessions = async () => {
+    try {
+      const res = await fetch("http://127.0.0.1:8000/sessions");
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(data.sessions || []);
+      }
+    } catch (error) {
+      console.error("Failed to refresh sessions:", error);
+    }
+  };
+
+  const handleDeleteSession = async () => {
+    if (!pendingDeleteSessionId) return;
+
+    try {
+      const res = await fetch("http://127.0.0.1:8000/sessions/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: pendingDeleteSessionId }),
+      });
+
+      if (!res.ok) throw new Error("Delete failed");
+
+      setPendingDeleteSessionId(null);
+      if (sessionId === pendingDeleteSessionId) {
+        setMessages([]);
+        setSessionId(null);
+      }
+      await refreshSessions();
+    } catch (error) {
+      console.error("Failed to delete session", error);
+      setPendingDeleteSessionId(null);
+    }
   };
 
   // Send message
@@ -295,10 +332,23 @@ export default function Home() {
         activeSessionId={sessionId}
         onSelectSession={loadSession}
         onNewChat={handleNewChat}
+        onSessionDeleted={refreshSessions}
+        onRequestDeleteSession={setPendingDeleteSessionId}
         isBackendAvailable={isBackendAvailable}
       />
 
       <div className="app-workspace">
+        {pendingDeleteSessionId && (
+          <div className="delete-confirm-card">
+            <h3>Delete conversation?</h3>
+            <p>This will remove the conversation and its saved session data from the workspace.</p>
+            <div className="delete-confirm-actions">
+              <button className="session-menu-item" onClick={() => setPendingDeleteSessionId(null)}>Cancel</button>
+              <button className="session-menu-item danger" onClick={handleDeleteSession}>Delete</button>
+            </div>
+          </div>
+        )}
+
         {/* Restore Canvas Button */}
         <button
           className="restore-canvas-trigger"

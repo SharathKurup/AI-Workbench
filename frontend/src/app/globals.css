@@ -216,6 +216,101 @@ body {
   flex-shrink: 0;
 }
 
+.session-menu-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.session-menu-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  padding: 6px 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.session-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.session-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  background: #111827;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  min-width: 112px;
+  z-index: 20;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.session-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.session-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.session-menu-item.danger {
+  color: #ff7b7b;
+}
+
+.delete-confirm-card {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #111827;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 18px 20px;
+  z-index: 50;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  width: min(320px, calc(100vw - 32px));
+}
+
+.delete-confirm-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: var(--text-primary);
+}
+
+.delete-confirm-card p {
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.delete-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.delete-confirm-actions button {
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
 .top-bar {
   height: 64px;
   display: flex;

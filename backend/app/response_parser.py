@@ -11,9 +11,9 @@ def parse_model_response(raw: str) -> ParsedResponse:
     """Parse a raw model response into tts and display parts.
 
     Rules:
-    - If <tts>...</tts> tags exist, use them (tts may be empty string -> treated as None).
-    - Else: if the response contains two or more paragraphs separated by blank lines,
-      treat the first paragraph as the spoken version (tts) and the remainder as display.
+    - If <tts>...</tts> tags exist, use them for spoken audio.
+    - Else, if the response contains a clear two-part structure with a spoken section
+      followed by a display section, treat the first section as tts and the second as display.
     - Else: tts is None and display is full response.
 
     Returns ParsedResponse(tts, display)
@@ -23,20 +23,20 @@ def parse_model_response(raw: str) -> ParsedResponse:
     if not isinstance(raw, str):
         raw = str(raw)
     raw = raw.strip()
-    # Check for explicit tags first
+
     if "<tts>" in raw and "</tts>" in raw:
         display, tts = extract_tts(raw)
         tts_val = tts if tts else None
         display = display.strip() if display else ""
         return ParsedResponse(tts_val, display)
 
-    # Split on two or more newlines — first paragraph could be intended TTS
-    parts = re.split(r"\n{2,}", raw, maxsplit=1)
-    if len(parts) == 2:
-        first, rest = parts[0].strip(), parts[1].strip()
-        # If first paragraph is non-empty and rest is non-empty, treat as tts+display
+    # Support a simple two-part response where the first paragraph is the spoken version
+    # and the second part is the fuller display version.
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", raw) if p.strip()]
+    if len(paragraphs) >= 2:
+        first = paragraphs[0]
+        rest = "\n\n".join(paragraphs[1:])
         if first and rest:
             return ParsedResponse(first, rest)
 
-    # Fallback: no separate TTS
     return ParsedResponse(None, raw)

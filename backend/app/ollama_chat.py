@@ -8,7 +8,8 @@ def chat_with_model(model_name, messages, tools=None):
         kwargs = {
             "model": model_name,
             "messages": messages,
-            "options": {"num_ctx": config.NUM_CTX}
+            "options": {"num_ctx": config.NUM_CTX},
+            "think": config.OLLAMA_THINK,
         }
         if tools:
             kwargs["tools"] = tools

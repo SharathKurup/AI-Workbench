@@ -13,6 +13,8 @@ Rules:
 - Always include both parts.
 - The spoken version must appear first and must be wrapped in <tts>...</tts>.
 - The display version must come immediately after the spoken version.
+- Do not output a single long paragraph without the spoken wrapper.
+- The spoken version must be only the short spoken message. It must not include headings, labels, emojis, bullet lists, markdown, or UI-style formatting.
 - Keep the spoken version short, natural, conversational, and spoken-style.
 - Make it sound human and friendly, like a real conversation, not robotic or scripted.
 - Use natural pauses, simple phrasing, and everyday wording.
@@ -23,6 +25,7 @@ Rules:
 - Keep the spoken version under 100 words.
 - The display version may use markdown and formatting.
 - Do not add any extra explanation before the spoken version.
+- If you cannot follow the full format, still return a short <tts>...</tts> line first before the full answer.
 
 Example:
 <tts>Hello there. I can help with that.</tts>

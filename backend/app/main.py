@@ -168,18 +168,19 @@ async def send_to_tts_async(tts_text: str) -> bytes | None:
 
 async def stream_response(content: str):
     tts_task = None
+    parsed = parse_model_response(content)
+    display_content = parsed.display.strip() if parsed.display else content
+    tts_content = parsed.tts
 
     if config.IS_TTS_FORMATTING:
-        display_content, tts_content = extract_tts(content)
-        if not display_content:
+        if tts_content:
+            writelog(f"Firing TTS async: {tts_content[:80]}...", "info")
+            tts_task = asyncio.create_task(send_to_tts_async(tts_content))
+        else:
             display_content = content
         # Hard fallback strip
         display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
         display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
-
-        if tts_content:
-            writelog(f"Firing TTS async: {tts_content[:80]}...", "info")
-            tts_task = asyncio.create_task(send_to_tts_async(tts_content))
     else:
         display_content = content
 
@@ -235,6 +236,9 @@ def health():
 class Message(BaseModel):
     content: str
     session_id: str | None = None
+
+class DeleteSessionRequest(BaseModel):
+    session_id: str
 
 @app.post("/chat")
 def chat_endpoint(message: Message):
@@ -325,6 +329,17 @@ def tts_endpoint(message: Message):
 @app.get("/sessions")
 def sessions_endpoint():
     return {"sessions": manager.list_sessions()}
+
+@app.post("/sessions/delete")
+def delete_session_endpoint(req: DeleteSessionRequest):
+    try:
+        deleted = manager.delete_session(req.session_id)
+        if deleted:
+            return {"success": True, "session_id": req.session_id}
+        return {"success": False, "error": "Session not found", "session_id": req.session_id}
+    except Exception as e:
+        writelog(f"Error deleting session {req.session_id}: {str(e)}", "error")
+        return {"success": False, "error": str(e), "session_id": req.session_id}
 
 if __name__ == "__main__":
     if not is_ollama_running():
