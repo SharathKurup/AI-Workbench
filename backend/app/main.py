@@ -25,6 +25,9 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    # Validate required environment variables before startup.
+    config.validate_required_env_vars()
+
     if not is_ollama_running():
         writelog("Ollama server is not running. Attempting to start it...", "warning")
         if not start_ollama_server():
@@ -33,6 +36,12 @@ async def lifespan(app: FastAPI):
         writelog("Ollama server is up and running.", "info")
     else:
         writelog("Ollama server is already running.", "info")
+
+    app.state.is_tool = check_model_capability(MODEL_NAME)
+    app.state.ollama_tools = get_ollama_tools() if app.state.is_tool else None
+    global system_instruction
+    system_instruction = getPrompts("system", is_tool=app.state.is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
+    writelog(f"System instruction loaded. Tool mode: {app.state.is_tool}", "info")
 
     yield  # app runs here
 
@@ -58,9 +67,8 @@ app.add_middleware(
 )
 
 MODEL_NAME = config.MODEL_NAME
-is_tool = check_model_capability(MODEL_NAME)
-system_instruction = getPrompts("system", is_tool=is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
-ollama_tools = get_ollama_tools() if is_tool else None
+system_instruction = None
+ollama_tools = None
 # Session manager for persistent sessions
 manager = SessionManager()
 
@@ -72,7 +80,7 @@ def process_native_tool_calls(response):
     return tool_calls or None
 
 def build_tool_message(results, combined_response, user_input):
-    if is_tool:
+    if app.state.is_tool:
         # Native tool calling — Ollama expects role: tool with tool_name
         if len(results) > 1:
             # Multiple tools — send separate tool messages
@@ -110,6 +118,40 @@ def process_tool_calls(content):
         return parse_calls(xml_string)
     return None
 
+
+def ensure_news_links(content: str, results: list) -> str:
+    """Append missing news URLs to the final content as a deterministic fallback."""
+    if not results or not isinstance(content, str):
+        return content
+
+    missing = []
+    seen_urls = set()
+    for result in results:
+        if result.get("tool") != "get_news":
+            continue
+        raw = result.get("raw")
+        if not isinstance(raw, list):
+            continue
+        for article in raw:
+            if not isinstance(article, dict):
+                continue
+            url = article.get("url")
+            title = article.get("title") or "No title"
+            if not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            if url not in content:
+                missing.append((title, url))
+
+    if not missing:
+        return content
+
+    sources_block = "\n\nSources:\n" + "\n".join(
+        f"- {title}: {url}" for title, url in missing
+    )
+    return content + sources_block
+
+
 def chat_loop(user_input, messages_list, session_id: str | None = None):
     # persist user message first
     messages_list.append({"role": "user", "content": user_input})
@@ -118,6 +160,8 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
 
     max_iterations = 5
     iteration = 0
+    seen_calls = set()
+    last_tool_results = []
     
     while True:
         if iteration >= max_iterations:
@@ -131,7 +175,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                 raise ValueError(f"Message content must be string. Got {type(c)} in message: {m}")
 
         writelog("Calling Ollama API", "info")
-        response = chat_with_model(MODEL_NAME, messages_list, tools=ollama_tools)
+        response = chat_with_model(MODEL_NAME, messages_list, tools=app.state.ollama_tools)
         content = response.get("content", "")
 
         # Parse response into tts and display parts
@@ -146,10 +190,11 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
 
         writelog(f"Model response: {str(content)}...", "info")
 
-        calls = process_native_tool_calls(response) if is_tool else process_tool_calls(content)
+        calls = process_native_tool_calls(response) if app.state.is_tool else process_tool_calls(content)
 
         if calls:
-            results, combined_response = execute_calls(calls, user_input, native=is_tool)
+            results, combined_response = execute_calls(calls, user_input, native=app.state.is_tool, seen_calls=seen_calls)
+            last_tool_results = results
             tool_message = build_tool_message(results, combined_response, user_input)
             if isinstance(tool_message, list):
                 messages_list.extend(tool_message)
@@ -160,6 +205,8 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             continue
 
         writelog("No tool calls detected, returning response", "info")
+        content = ensure_news_links(content, last_tool_results)
+        writelog(f"Final response prepared: {content[:80]}...", "info")
         return content
 
 async def send_to_tts_async(tts_text: str) -> bytes | None:
@@ -272,11 +319,10 @@ async def chat_stream_endpoint(message: Message):
 
     session_id = message.session_id or manager.create_session(system_instruction)
     messages_list = manager.get_llm_messages(session_id)
-    ''' print all the messages in messages_list for debugging '''
-    print("Start of messages_list:")
+    writelog("Start of messages_list", "debug")
     for i, msg in enumerate(messages_list):
-        writelog(f"Message {i}: {msg}", "info")
-    print("End of messages_list")
+        writelog(f"Message {i}: {msg}", "debug")
+    writelog("End of messages_list", "debug")
     writelog(f"Using session ID: {session_id}", "info")
 
     loop = asyncio.get_event_loop()

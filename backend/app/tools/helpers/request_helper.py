@@ -12,9 +12,15 @@ class RequestHTTPError(Exception):
     pass
 
 class WeatherRequest:
-    def __init__(self,city):
+    def __init__(self, city, days=1):
         self.city = city
-        self.url = f"{config.TOMORROW_BASE_URL}?location={self.city}&timesteps=1h&apikey={config.TOMORROW_API_KEY}"
+        self.url = config.TOMORROW_BASE_URL
+        self.params = {
+            "location": self.city,
+            "timesteps": "1h",
+            "apikey": config.TOMORROW_API_KEY,
+        }
+        self.days = days
 
     def execute_request(self):
         try:
@@ -22,7 +28,7 @@ class WeatherRequest:
                 "accept-encoding": "deflate, gzip, br",
                 "accept": "application/json"
             }
-            response = requests.get(self.url,headers=headers,verify=certifi.where())
+            response = requests.get(self.url, params=self.params, headers=headers, verify=certifi.where())
             if response.status_code == 200:
                 return response
             else:
@@ -33,11 +39,18 @@ class WeatherRequest:
 class NewsRequest:
     def __init__(self, topic):
         self.topic = topic
-        self.url = f"{config.NEWS_API_BASE_URL}?q={self.topic}&apiKey={config.NEWS_API_KEY}&pageSize=5"
+        self.url = config.NEWS_API_BASE_URL
+        self.params = {
+            "qInTitle": self.topic,
+            "language": "en",
+            "sortBy": "publishedAt",
+            "pageSize": 5,
+            "apiKey": config.NEWS_API_KEY,
+        }
 
     def execute_request(self):
         try:
-            response = requests.get(self.url,verify=certifi.where())
+            response = requests.get(self.url, params=self.params, verify=certifi.where())
             if response.status_code == 200:
                 return response
             else:
@@ -48,12 +61,16 @@ class NewsRequest:
 class WebSearchRequest:
     def __init__(self, query):
         self.query = query
-        self.url = f"{config.SEARXNG}/search?q={query}&format=json"
+        self.url = config.SEARXNG
+        self.params = {
+            "q": self.query,
+            "format": "json",
+        }
 
     def execute_request(self):
         try:
             timeout = 5
-            response = requests.get(self.url,timeout=timeout,verify=certifi.where())
+            response = requests.get(self.url, params=self.params, timeout=timeout, verify=certifi.where())
             response.raise_for_status()
             if response.status_code == 200:
                 return response

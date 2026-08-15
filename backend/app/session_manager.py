@@ -3,13 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Dict, Any
 from uuid import uuid4
-from datetime import datetime
+from datetime import datetime, timezone
 
 from file_handler import FileHandler
 
 
 def _now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 class SessionNotFoundError(FileNotFoundError):
@@ -162,15 +162,16 @@ class SessionManager:
             # Reject nested content objects as invalid session data
             if isinstance(content, dict):
                 raise ValueError(f"Nested message content object detected for role={role}: {content}")
-            # Migration: if content is a legacy string that contains TTS tags
-            if isinstance(content, str) and ("<tts>" in content and "</tts>" in content or "\n\n" in content):
-                parsed = parse_model_response(content)
-                # Only migrate if parsing actually yielded a tts piece
-                if parsed.tts:
-                    m["content"] = parsed.display
-                    m["tts"] = parsed.tts
-                    migrated = True
-                    content = m["content"]
+            # Migration: if assistant content is a legacy string containing TTS tags
+            if role == "assistant" and isinstance(content, str):
+                if "tts" not in m and "<tts>" in content and "</tts>" in content:
+                    parsed = parse_model_response(content)
+                    # Only migrate if parsing actually yielded a tts piece
+                    if parsed.tts:
+                        m["content"] = parsed.display
+                        m["tts"] = parsed.tts
+                        migrated = True
+                        content = m["content"]
             if content is None:
                 raise ValueError(f"Message content must be a string. Got None for role={role}")
             if not isinstance(content, str):

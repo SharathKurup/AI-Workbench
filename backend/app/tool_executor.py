@@ -15,33 +15,69 @@ def _normalize_calls(calls, native=False):
         List of normalized calls in {"tool": name, "args": arguments} format
     """
     if native:
-        return [
+        normalized = [
             {"tool": call["function"]["name"], "args": call["function"]["arguments"]}
             for call in calls
         ]
-    return calls  # Already in normalized format
+    else:
+        normalized = calls
 
-def execute_calls(calls, user_input="", native=False):
+    seen = set()
+    deduped = []
+    for call in normalized:
+        key = (call["tool"], tuple(sorted(call["args"].items())))
+        if key in seen:
+            writelog(f"Duplicate tool call skipped: {call['tool']} {call['args']}", "info")
+            continue
+        seen.add(key)
+        deduped.append(call)
+    return deduped  # Already in normalized format
+
+def execute_calls(calls, user_input="", native=False, seen_calls=None):
     """Unified entry point for both XML and native tool calls."""
     normalized = _normalize_calls(calls, native=native)
-    return _execute_normalized_calls(normalized, user_input)
+    return _execute_normalized_calls(normalized, user_input, seen_calls=seen_calls)
 
-def _execute_normalized_calls(normalized_calls, user_input=""):
+def _execute_normalized_calls(normalized_calls, user_input="", seen_calls=None):
     """Execute normalized tool calls and format results.
     
     Args:
         normalized_calls: List of calls in {"tool": name, "args": arguments} format
         user_input: Original user input for context
+        seen_calls: A set of already-executed call keys to avoid duplicate tool calls
     
     Returns:
         Tuple of (results list, combined response string)
     """
     results = []
     tool_outputs = []
+    seen_calls = seen_calls if seen_calls is not None else set()
 
     for call in normalized_calls:
         tag_name = call["tool"]
-        attrs = call["args"]
+        attrs = call.get("args") or {}
+        try:
+            seen_key = (tag_name, tuple(sorted(attrs.items())))
+        except TypeError:
+            # Fallback for unhashable argument values
+            import json
+            seen_key = (tag_name, json.dumps(attrs, sort_keys=True, default=str))
+
+        if seen_key in seen_calls:
+            formatted_result = str("Already fetched — reuse the existing result above instead of calling again.")
+            _, tool_obj = TOOL_REGISTRY.get(tag_name, (None, None))
+            instruction = tool_obj.get_instruction(user_input) if tool_obj else "Summarize the data in a human friendly way."
+            writelog(f"Skipping duplicate tool call for '{tag_name}': {attrs}", "info")
+            results.append({
+                "tool": tag_name,
+                "raw": formatted_result,
+                "formatted": formatted_result,
+                "instruction": instruction
+            })
+            tool_outputs.append(f"Tool: {tag_name}\nOUTPUT:\n{formatted_result}")
+            continue
+
+        seen_calls.add(seen_key)
 
         try:
             result = handle_tool_call(tag_name, attrs)

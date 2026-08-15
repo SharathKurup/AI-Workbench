@@ -26,28 +26,35 @@ def get_timezone_for_city(city):
 
 async def weather_execute(args):
     city = args.get("city")
-    writelog(f"Executing weather tool for city: {city}", "info")
+    days = int(args.get("days", 1) or 1)
+    writelog(f"Executing weather tool for city: {city}, days: {days}", "info")
     try:
-        weather_data = get_weather(city)
+        weather_data = get_weather(city, days=days)
         writelog(f"Weather data retrieved for city: {city}", "info")
         return weather_data
     except Exception as e:
         writelog(f"Error executing weather tool: {str(e)}", "error")
         raise ValueError(f"Error fetching weather data: {str(e)}")
 
-def get_weather(city):
+def get_weather(city, days=1):
+    days = int(days or 1)
+    if days < 1:
+        days = 1
     writelog(f"Fetching weather data for {city}...","info")
-    _request = WeatherRequest(city)
+    _request = WeatherRequest(city, days=days)
     response = _request.execute_request()
     if response.status_code == 200:
         writelog("Weather data fetched successfully.","info")
-        response = process_weather(response.json(), city)
+        response = process_weather(response.json(), city, days=days)
         return response
     else:
         writelog(f"Failed to fetch weather data. Status code: {response.status_code}", "error")
         return f"Failed to fetch weather data. Status code: {response.status_code}"
 
-def process_weather(response, city):
+def process_weather(response, city, days=1):
+    days = int(days or 1)
+    if days < 1:
+        days = 1
     writelog("Formatting weather data...","info")
     tz_name = get_timezone_for_city(city)
     writelog(f"Using timezone: {tz_name} for city: {city}", "info")
@@ -69,6 +76,16 @@ def process_weather(response, city):
         df["time"] = df["time"].dt.tz_convert(ZoneInfo(tz_name))
     df["date"] = df["time"].dt.date
     df["hour"] = df["time"].dt.hour
+    if days > 1:
+        unique_dates = sorted(df["date"].unique())[:days]
+        df = df[df["date"].isin(unique_dates)]
+    else:
+        today = pd.to_datetime("today").date()
+        if today in df["date"].values:
+            df = df[df["date"] == today]
+        else:
+            unique_dates = sorted(df["date"].unique())[:1]
+            df = df[df["date"].isin(unique_dates)]
     writelog("Weather data formatted into DataFrame.","info")
     group_df =df.groupby("date").agg({
         "temperature": ["min", "max", "mean"],
@@ -81,9 +98,16 @@ def process_weather(response, city):
 
     #rename columns
     group_df.rename(columns={
+        "temperature_min": "temperature_min_c",
+        "temperature_max": "temperature_max_c",
+        "temperature_mean": "temperature_mean_c",
         "rainAccumulation_sum": "total_rain",
         "humidity_mean": "avg_humidity"
     }, inplace=True)
+
+    group_df["temperature_min_f"] = group_df["temperature_min_c"] * 9/5 + 32
+    group_df["temperature_max_f"] = group_df["temperature_max_c"] * 9/5 + 32
+    group_df["temperature_mean_f"] = group_df["temperature_mean_c"] * 9/5 + 32
     writelog("Final weather data prepared.","info")
     json_result = json.dumps(group_df.reset_index().to_dict(orient="records"), indent=2, default=str)
     return json_result
@@ -97,6 +121,10 @@ weather_tool = Tool(
             "city": {
                 "type": "string",
                 "description": "The name of the city to get weather information for."
+            },
+            "days": {
+                "type": "integer",
+                "description": "Number of days of weather data to return. Use 1 for today only."
             }
         },
         "required": ["city"]

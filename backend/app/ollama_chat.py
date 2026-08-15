@@ -14,7 +14,20 @@ def chat_with_model(model_name, messages, tools=None):
         if tools:
             kwargs["tools"] = tools
         response = ollama.chat(**kwargs)
-        return response["message"]
+        message = response.get("message", {})
+        thinking = None
+        if isinstance(message, dict):
+            thinking = message.pop("thinking", None)
+        elif hasattr(message, "get"):
+            thinking = message.get("thinking")
+            if thinking is not None:
+                try:
+                    message.pop("thinking", None)
+                except Exception:
+                    pass
+        if thinking is not None:
+            writelog(f"Ollama thinking: {thinking}", "info")
+        return message
     except Exception as e:
         writelog(f"Error calling Ollama API: {e}", "error")
         raise

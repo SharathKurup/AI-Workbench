@@ -29,6 +29,8 @@ def get_news(topic):
 def process_news(response):
     results = []
     articles = response.get("articles", [])
+    if not articles:
+        return "No news articles found for this topic."
     for article in articles:
         result = {
             "source": article.get("source", {}).get("name"),
@@ -54,14 +56,18 @@ news_tool = Tool(
         "required": ["topic"]
     },
     execute=news_execute,
-    instruction='Summarize the news concisely and display the link/url in a human friendly way.',
+    instruction=(
+        "Present each headline as a numbered list. For every item, you MUST include "
+        "on a new line directly below the title: 'Link: ' followed by the exact URL "
+        "copied character-for-character from the tool output. Do not paraphrase, "
+        "shorten, or omit any URL — a headline without its link is an incomplete answer."
+    ),
     example='User: "What are the latest news on climate change?" → <call:get_news topic="climate change"/>',
     format_output=lambda r: "\n\n".join([
-        f"Title: {item.get('title', 'N/A')}\n"
+        f"[{i+1}] {item.get('title', 'N/A')}\n"
         f"Source: {item.get('source', 'N/A')}\n"
-        f"Author: {item.get('author', 'N/A')}\n"
         f"Description: {item.get('description', 'N/A')}\n"
-        f"URL: {item.get('url', 'N/A')}"
-        for item in r
+        f"Link: {item.get('url', 'N/A')}"
+        for i, item in enumerate(r)
     ]) if isinstance(r, list) else str(r) or "No news found."
 )

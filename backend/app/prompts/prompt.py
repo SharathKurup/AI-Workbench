@@ -15,8 +15,6 @@ def generate_tool_prompt():
 
         lines.append(f"TOOL {i}: <call:{tool.name} {params}/>")
         lines.append(f"- Use when: {tool.description}")
-        if tool.example:
-            lines.append(f"- Example: {tool.example}")
         lines.append("")
 
     lines += [

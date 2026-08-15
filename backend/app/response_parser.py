@@ -30,13 +30,4 @@ def parse_model_response(raw: str) -> ParsedResponse:
         display = display.strip() if display else ""
         return ParsedResponse(tts_val, display)
 
-    # Support a simple two-part response where the first paragraph is the spoken version
-    # and the second part is the fuller display version.
-    paragraphs = [p.strip() for p in re.split(r"\n{2,}", raw) if p.strip()]
-    if len(paragraphs) >= 2:
-        first = paragraphs[0]
-        rest = "\n\n".join(paragraphs[1:])
-        if first and rest:
-            return ParsedResponse(first, rest)
-
     return ParsedResponse(None, raw)

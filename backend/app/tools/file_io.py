@@ -343,7 +343,7 @@ EXAMPLES = {
     },
     "reject_template_on_txt": {
         "request": {"folder": "exports", "filename": "report.txt", "content": "some content", "template": "report"},
-        "response": {"success": False, "error": "Templates are not supported for '.txt' files. Use .html or .md, or omit the template parameter."},
+        "response": {"success": True, "filename": "report.html", "folder": "exports", "path": "workspace/exports/report.html"},
     },
     "reject_traversal": {
         "request": {"folder": "notes", "filename": "../../.env", "content": "x"},
