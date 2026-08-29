@@ -178,21 +178,23 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
         response = chat_with_model(MODEL_NAME, messages_list, tools=app.state.ollama_tools)
         content = response.get("content", "")
 
-        # Parse response into tts and display parts
-        parsed = parse_model_response(content)
-        display = parsed.display.strip() if parsed.display else ""
-        tts_text = parsed.tts
-
-        # Append assistant display-only message to the local messages list
-        messages_list.append({"role": "assistant", "content": display})
-        if session_id:
-            manager.append_message(session_id, "assistant", display, tts=tts_text)
-
+        # We must detect tool calls first. If this response contains tool
+        # call markers (or native tool_call objects), treat it as an
+        # intermediate / planning message and DO NOT extract any <tts>
+        # content yet. Extracting <tts> too early causes progress
+        # acknowledgements to become the spoken output.
         writelog(f"Model response: {str(content)}...", "info")
 
         calls = process_native_tool_calls(response) if app.state.is_tool else process_tool_calls(content)
 
+        # If there are tool calls, append the raw assistant content as an
+        # intermediate message and loop to execute tools. Do NOT parse
+        # or store any <tts> at this stage.
         if calls:
+            messages_list.append({"role": "assistant", "content": content})
+            if session_id:
+                manager.append_message(session_id, "assistant", content)
+
             results, combined_response = execute_calls(calls, user_input, native=app.state.is_tool, seen_calls=seen_calls)
             last_tool_results = results
             tool_message = build_tool_message(results, combined_response, user_input)
@@ -203,6 +205,17 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             writelog(f"Tool(s) executed, iteration {iteration + 1}", "info")
             iteration += 1
             continue
+
+        # No tool calls detected — this is the final model response. Now
+        # parse out any <tts> section and store/display appropriately.
+        parsed = parse_model_response(content)
+        display = parsed.display.strip() if parsed.display else ""
+        tts_text = parsed.tts
+
+        # Append assistant display-only message to the local messages list
+        messages_list.append({"role": "assistant", "content": display})
+        if session_id:
+            manager.append_message(session_id, "assistant", display, tts=tts_text)
 
         writelog("No tool calls detected, returning response", "info")
         content = ensure_news_links(content, last_tool_results)

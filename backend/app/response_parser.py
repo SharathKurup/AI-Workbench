@@ -24,6 +24,13 @@ def parse_model_response(raw: str) -> ParsedResponse:
         raw = str(raw)
     raw = raw.strip()
 
+    # If the model emitted tool call markers, treat this as an intermediate
+    # response and do NOT extract or return a <tts> piece. This prevents
+    # intermediate acknowledgements (e.g. "Let me check...") from being
+    # used as the spoken TTS output during multi-step tool execution.
+    if re.search(r'<call:[^>]+/>', raw):
+        return ParsedResponse(None, raw)
+
     if "<tts>" in raw and "</tts>" in raw:
         display, tts = extract_tts(raw)
         tts_val = tts if tts else None
