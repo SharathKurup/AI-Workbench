@@ -321,6 +321,15 @@ body {
   position: relative;
   z-index: 10; /* ensures it's above floating elements */
 }
+.top-bar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  transition: margin-right 0.2s ease;
+}
+.top-bar-right.canvas-restored {
+  margin-right: 144px;
+}
 .status-pill {
   background-color: var(--bg-sidebar);
   border: 1px solid var(--border-subtle);

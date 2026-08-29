@@ -40,12 +40,10 @@ export default function Sidebar({
       });
 
       if (!res.ok) throw new Error("Delete failed");
-      setPendingDeleteId(null);
       setOpenMenuId(null);
       if (onSessionDeleted) onSessionDeleted();
     } catch (error) {
       console.error("Failed to delete session", error);
-      setPendingDeleteId(null);
     }
   };
 

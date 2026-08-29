@@ -368,7 +368,7 @@ export default function Home() {
                 {isBackendAvailable ? "Ollama: Connected" : "⚠️ Backend Unavailable"}
               </div>
             </div>
-            <div className="top-bar-right">
+            <div className={`top-bar-right ${isCanvasMinimized ? "canvas-restored" : ""}`}>
               <div
                 className={`status-pill audio-toggle-wrapper ${
                   audioEnabled ? "active" : ""
