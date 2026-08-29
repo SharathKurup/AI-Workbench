@@ -321,6 +321,10 @@ export default function Home() {
     setIsCanvasMinimized(minimize);
   };
 
+  const restoreCanvas = () => {
+    setIsCanvasMinimized(false);
+  };
+
   const toggleAudio = () => {
     setAudioEnabled((prev) => !prev);
   };
@@ -354,7 +358,7 @@ export default function Home() {
           className="restore-canvas-trigger"
           id="restoreCanvasBtn"
           style={{ display: isCanvasMinimized ? "block" : "none" }}
-          onClick={() => toggleCanvas(false)}
+          onClick={restoreCanvas}
         >
           👁️ Restore Canvas
         </button>
@@ -368,7 +372,7 @@ export default function Home() {
                 {isBackendAvailable ? "Ollama: Connected" : "⚠️ Backend Unavailable"}
               </div>
             </div>
-            <div className={`top-bar-right ${isCanvasMinimized ? "canvas-restored" : ""}`}>
+            <div className={`top-bar-right ${isCanvasMinimized ? "canvas-minimized" : ""}`}>
               <div
                 className={`status-pill audio-toggle-wrapper ${
                   audioEnabled ? "active" : ""

@@ -79,10 +79,12 @@ body {
   display: flex;
   position: relative;
   overflow: hidden;
+  min-width: 0;
 }
 
 .chat-panel {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background-color: var(--bg-main);
@@ -327,7 +329,7 @@ body {
   justify-content: flex-end;
   transition: margin-right 0.2s ease;
 }
-.top-bar-right.canvas-restored {
+.top-bar-right.canvas-minimized {
   margin-right: 144px;
 }
 .status-pill {
@@ -619,7 +621,7 @@ body {
 }
 
 .restore-canvas-trigger {
-  position: absolute;
+  position: fixed;
   right: 24px;
   top: 16px;
   background-color: var(--bg-panel);
@@ -629,7 +631,7 @@ body {
   border-radius: 20px;
   font-size: 12px;
   cursor: pointer;
-  z-index: 5; /* below the top bar, but above main content */
+  z-index: 20;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
