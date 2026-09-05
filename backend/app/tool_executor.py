@@ -1,7 +1,37 @@
 import asyncio
 import concurrent.futures
+import json
+import re
 from log_config import writelog
 from tools.registry import TOOL_REGISTRY
+
+
+def _normalize_tool_arg_value(value):
+    """Normalize tool arguments so semantically similar queries collapse together."""
+    if isinstance(value, str):
+        normalized = value.lower()
+        normalized = re.sub(r"[^a-z0-9\s]", " ", normalized)
+        normalized = re.sub(r"\s+", " ", normalized).strip()
+        common_stopwords = {
+            "the", "a", "an", "and", "or", "of", "to", "for", "with", "in",
+            "on", "at", "by", "from", "about", "all", "districts", "maharashtra",
+            "famous", "tourist", "places", "spots", "list", "show", "create",
+            "dashboard", "html", "file", "query"
+        }
+        tokens = [token for token in normalized.split() if token not in common_stopwords]
+        return " ".join(tokens)
+    if isinstance(value, (list, tuple)):
+        return tuple(_normalize_tool_arg_value(item) for item in value)
+    if isinstance(value, dict):
+        return tuple(sorted((str(key), _normalize_tool_arg_value(val)) for key, val in value.items()))
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def _tool_call_key(call):
+    args = call.get("args") or {}
+    normalized = tuple(sorted((str(key), _normalize_tool_arg_value(value)) for key, value in args.items()))
+    return (call["tool"], normalized)
+
 
 def _normalize_calls(calls, native=False):
     """Normalize tool calls from different formats to a common structure.
@@ -25,7 +55,7 @@ def _normalize_calls(calls, native=False):
     seen = set()
     deduped = []
     for call in normalized:
-        key = (call["tool"], tuple(sorted(call["args"].items())))
+        key = _tool_call_key(call)
         if key in seen:
             writelog(f"Duplicate tool call skipped: {call['tool']} {call['args']}", "info")
             continue
@@ -56,12 +86,7 @@ def _execute_normalized_calls(normalized_calls, user_input="", seen_calls=None):
     for call in normalized_calls:
         tag_name = call["tool"]
         attrs = call.get("args") or {}
-        try:
-            seen_key = (tag_name, tuple(sorted(attrs.items())))
-        except TypeError:
-            # Fallback for unhashable argument values
-            import json
-            seen_key = (tag_name, json.dumps(attrs, sort_keys=True, default=str))
+        seen_key = (tag_name, tuple(sorted((str(key), _normalize_tool_arg_value(value)) for key, value in attrs.items())))
 
         if seen_key in seen_calls:
             formatted_result = str("Already fetched — reuse the existing result above instead of calling again.")

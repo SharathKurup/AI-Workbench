@@ -21,6 +21,7 @@ from tts import speak_raw, extract_tts,speak
 import base64
 from fastapi.responses import Response
 from contextlib import asynccontextmanager
+from tools.file_io import save_artifact, list_artifacts
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -152,6 +153,31 @@ def ensure_news_links(content: str, results: list) -> str:
     return content + sources_block
 
 
+def _is_successful_websearch_result(result):
+    """Return True when the tool output contains usable content for a final answer."""
+    if not isinstance(result, dict) or result.get("tool") != "get_websearch":
+        return False
+
+    raw = result.get("raw")
+    if not isinstance(raw, str):
+        return False
+
+    text = raw.strip().lower()
+    if not text:
+        return False
+
+    empty_markers = (
+        "no results found",
+        "failed to fetch web search results",
+        "search timed out",
+        "search service unavailable",
+        "no usable content found",
+        "search error:",
+        "error executing get_websearch",
+    )
+    return not any(marker in text for marker in empty_markers)
+
+
 def chat_loop(user_input, messages_list, session_id: str | None = None):
     # persist user message first
     messages_list.append({"role": "user", "content": user_input})
@@ -162,6 +188,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
     iteration = 0
     seen_calls = set()
     last_tool_results = []
+    search_retry_count = 0
     
     while True:
         if iteration >= max_iterations:
@@ -197,7 +224,43 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
 
             results, combined_response = execute_calls(calls, user_input, native=app.state.is_tool, seen_calls=seen_calls)
             last_tool_results = results
+
+            search_tool_results = [r for r in results if r.get("tool") == "get_websearch"]
+            if search_tool_results:
+                raw_texts = [str(r.get("raw", "")).lower() for r in search_tool_results]
+                empty_search = any(
+                    "no results found" in text or
+                    "search timed out" in text or
+                    "search service unavailable" in text or
+                    "no usable content found" in text or
+                    "failed to fetch web search results" in text
+                    for text in raw_texts
+                )
+                if empty_search:
+                    search_retry_count += 1
+                    writelog(f"Web search returned empty/failure results; retry count={search_retry_count}", "warning")
+                    if search_retry_count >= 2:
+                        fallback = (
+                            "I could not find reliable live web results for this request, so I cannot build a fact-based dashboard from fresh sources. "
+                            "If you want, I can still create a polished Maharashtra district dashboard using the standard district list and highlighted tourist destinations."
+                        )
+                        messages_list.append({"role": "assistant", "content": fallback})
+                        if session_id:
+                            manager.append_message(session_id, "assistant", fallback)
+                        writelog("Stopping repeated web-search loop after empty results", "warning")
+                        return fallback
+                else:
+                    search_retry_count = 0
+
             tool_message = build_tool_message(results, combined_response, user_input)
+            if any(_is_successful_websearch_result(result) for result in results):
+                writelog("Stopping tool loop after successful web-search result with usable content", "warning")
+                if isinstance(tool_message, list):
+                    messages_list.extend(tool_message)
+                else:
+                    messages_list.append(tool_message)
+                return combined_response
+
             if isinstance(tool_message, list):
                 messages_list.extend(tool_message)
             else:
@@ -300,6 +363,12 @@ class Message(BaseModel):
 class DeleteSessionRequest(BaseModel):
     session_id: str
 
+class ArtifactSaveRequest(BaseModel):
+    kind: str | None = None
+    filename: str
+    content: str
+    template: str | None = None
+
 @app.post("/chat")
 def chat_endpoint(message: Message):
     """Chat endpoint for API calls"""
@@ -324,6 +393,32 @@ def chat_endpoint(message: Message):
             "content": f"Error: {str(e)}",
             "session_id": session_id
         }
+
+@app.post("/research")
+def research_endpoint(message: Message):
+    """Dummy research endpoint for workflow selection."""
+    user_input = message.content
+    writelog(f"Research endpoint called with: {user_input}", "info")
+    session_id = message.session_id or manager.create_session(system_instruction)
+    return {
+        "role": "assistant",
+        "content": "Research Endpoint invoked",
+        "session_id": session_id,
+    }
+
+@app.get("/artifacts")
+def list_artifacts_endpoint():
+    return {"artifacts": list_artifacts()}
+
+@app.post("/artifacts/save")
+def save_artifact_endpoint(payload: ArtifactSaveRequest):
+    saved = save_artifact(
+        kind=payload.kind,
+        filename=payload.filename,
+        content=payload.content,
+        template=payload.template,
+    )
+    return {"artifact": saved}
 
 @app.post("/chat/stream")
 async def chat_stream_endpoint(message: Message):

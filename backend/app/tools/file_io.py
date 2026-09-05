@@ -21,8 +21,9 @@ from __future__ import annotations
 
 from pathlib import Path
 from re import search, DOTALL, IGNORECASE
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from datetime import datetime, UTC
+import json
 from log_config import writelog
 from .tools import Tool
 from file_handler import FileHandler
@@ -40,6 +41,19 @@ ALLOWED_FOLDERS = {
 }
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".html", ".json",".xml"}
+
+ARTIFACT_KIND_TO_FOLDER = {
+    "notes": "notes",
+    "note": "notes",
+    "dashboard": "dashboards",
+    "report": "dashboards",
+    "export": "exports",
+    "temp": "temp",
+    "temporary": "temp",
+}
+
+DEFAULT_ARTIFACT_KIND = "notes"
+ARTIFACT_INDEX_PATH = WORKSPACE_ROOT / "artifacts.json"
 
 
 def _normalize_folder(folder: str) -> str:
@@ -213,6 +227,94 @@ def render_markdown_template(template: str, body: str, title: Optional[str] = No
     ts = datetime.now(UTC).isoformat()
     md = f"# {title_text}\n\n*Generated: {ts}*\n\n{body}\n"
     return md
+
+
+def _resolve_artifact_kind(kind: Optional[str], *, filename: Optional[str] = None, template: Optional[str] = None) -> str:
+    """Normalize user intent into a stable artifact category."""
+    if kind:
+        normalized = str(kind).strip().lower().replace(" ", "_")
+        if normalized in ARTIFACT_KIND_TO_FOLDER:
+            return normalized
+        aliases = {
+            "html": "dashboard",
+            "markdown": "notes",
+            "text": "notes",
+            "csv": "export",
+            "json_export": "export",
+        }
+        if normalized in aliases:
+            return aliases[normalized]
+
+    inferred_from_template = (template or "").strip().lower()
+    if inferred_from_template in {"dashboard", "report"}:
+        return "dashboard"
+    if inferred_from_template == "notes":
+        return "notes"
+
+    filename_value = (filename or "").lower()
+    if filename_value.endswith((".html", ".htm")):
+        return "dashboard"
+    if filename_value.endswith((".md", ".txt")):
+        return "notes"
+    if filename_value.endswith((".csv", ".json")) and "export" in filename_value:
+        return "export"
+
+    return DEFAULT_ARTIFACT_KIND
+
+
+def _read_artifact_index() -> List[Dict[str, Any]]:
+    """Load the artifact index, creating an empty one if absent."""
+    try:
+        if not ARTIFACT_INDEX_PATH.exists():
+            ARTIFACT_INDEX_PATH.write_text("[]", encoding="utf-8")
+            return []
+        payload = ARTIFACT_INDEX_PATH.read_text(encoding="utf-8").strip()
+        if not payload:
+            return []
+        data = json.loads(payload)
+        return data if isinstance(data, list) else []
+    except json.JSONDecodeError:
+        writelog(f"Artifact index was invalid JSON; resetting it: {ARTIFACT_INDEX_PATH}", "warning")
+        ARTIFACT_INDEX_PATH.write_text("[]", encoding="utf-8")
+        return []
+
+
+def _write_artifact_index(entries: List[Dict[str, Any]]) -> None:
+    ARTIFACT_INDEX_PATH.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+
+
+def list_artifacts() -> List[Dict[str, Any]]:
+    """Return a flat artifact list suitable for the frontend sidebar."""
+    return _read_artifact_index()
+
+
+def save_artifact(kind: Optional[str], filename: str, content: str, *, template: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Persist an artifact in the correct workspace folder and register it in a unified index."""
+    resolved_kind = _resolve_artifact_kind(kind, filename=filename, template=template)
+    folder = ARTIFACT_KIND_TO_FOLDER[resolved_kind]
+    result = file_io(folder, filename, content, template=template)
+    if not result.get("success"):
+        return result
+
+    entry = {
+        "id": f"artifact-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}",
+        "kind": resolved_kind,
+        "folder": folder,
+        "filename": result["filename"],
+        "path": result["path"],
+        "name": result["filename"],
+        "created_at": datetime.now(UTC).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
+    }
+    if metadata:
+        entry.update(metadata)
+
+    entries = _read_artifact_index()
+    entries.append(entry)
+    _write_artifact_index(entries)
+    result["kind"] = resolved_kind
+    result["artifact_id"] = entry["id"]
+    return result
 
 
 def file_io(folder: str, filename: str, content: str, *, template: Optional[str] = None) -> Dict[str, Any]:

@@ -23,7 +23,9 @@ def generate_tool_prompt():
         '2. Tool calls are XML-style tags: <call:TOOL_NAME param="value"/>',
         "3. Include the tool call in your response, then continue with explanation if needed",
         "4. Always use the tool first before trying to answer from memory",
-        "5. If multiple tools needed, include all of them in your response",
+        "5. Do not re-call a tool if the previous tool result already contains enough information to answer the user query.",
+        "6. Retry a tool only when the previous attempt failed technically, not because the result was empty or low-quality.",
+        "7. If multiple tools needed, include all of them in your response",
         "",
         "## Examples",
     ]

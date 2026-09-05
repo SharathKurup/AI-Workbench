@@ -45,7 +45,7 @@ export default function ChatMessage({
     <div className={`message ${isAI ? "assistant" : "user"}`}>
       {showAvatar && (
         <div className="text-xs text-gray-500 mb-1 px-1">
-          <span className="font-medium">{isAI ? "AI Assistant" : "You"}</span>
+          <span className="font-medium">{isAI ? "Nova" : "You"}</span>
           {timestamp && (
             <span className="ml-2 text-gray-600">{formatTime(timestamp)}</span>
           )}

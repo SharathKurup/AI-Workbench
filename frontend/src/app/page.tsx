@@ -18,20 +18,50 @@ interface Session {
   updated_at: string;
 }
 
+interface Artifact {
+  id?: string;
+  name?: string;
+  filename?: string;
+  kind?: string;
+  folder?: string;
+  path?: string;
+  created_at?: string;
+}
+
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
+  const [workflow, setWorkflow] = useState<"chat" | "research">("chat");
+  const [isInputFocused, setIsInputFocused] = useState(false);
   const [showToolIndicator, setShowToolIndicator] = useState(false);
   const [isBackendAvailable, setIsBackendAvailable] = useState(true);
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const fetchArtifacts = async () => {
+    try {
+      const res = await fetch("http://127.0.0.1:8000/artifacts");
+      if (!res.ok) {
+        console.error("Failed to fetch artifacts:", res.status);
+        setIsBackendAvailable(false);
+        return;
+      }
+      const data = await res.json();
+      setArtifacts(data.artifacts || []);
+      setIsBackendAvailable(true);
+    } catch (error) {
+      console.error("Failed to fetch artifacts:", error);
+      setIsBackendAvailable(false);
+    }
+  };
 
   // Fetch sessions on mount
   useEffect(() => {
@@ -55,6 +85,7 @@ export default function Home() {
       }
     };
     fetchSessions();
+    fetchArtifacts();
   }, []);
 
   // Scroll to bottom on new messages
@@ -197,7 +228,12 @@ export default function Home() {
     ]);
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/chat/stream", {
+      const isResearchWorkflow = workflow === "research";
+      const endpoint = isResearchWorkflow
+        ? "http://127.0.0.1:8000/research"
+        : "http://127.0.0.1:8000/chat/stream";
+
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: userInput, session_id: sessionId }),
@@ -205,91 +241,111 @@ export default function Home() {
 
       if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
 
-      const newSessionId = response.headers.get("X-Session-Id");
-      if (newSessionId) setSessionId(newSessionId);
-      
-      setIsBackendAvailable(true);
+      if (isResearchWorkflow) {
+        const data = await response.json();
+        const researchResponse = data.content || "Research Endpoint invoked";
+        setMessages((prev) => {
+          const updated = [...prev];
+          const last = updated[updated.length - 1];
+          if (last.role === "assistant") {
+            updated[updated.length - 1] = {
+              ...last,
+              content: researchResponse,
+              isStreaming: false,
+            };
+          }
+          return updated;
+        });
+        await fetchArtifacts();
+      } else {
+        const newSessionId = response.headers.get("X-Session-Id");
+        if (newSessionId) setSessionId(newSessionId);
+        
+        setIsBackendAvailable(true);
 
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let fullContent = "";
+        const reader = response.body!.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let fullContent = "";
 
-      setShowToolIndicator(false);
+        setShowToolIndicator(false);
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
 
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.done) {
-              if (data.audio && audioEnabled) {
-                try {
-                  const audioBytes = Uint8Array.from(
-                    atob(data.audio),
-                    (c) => c.charCodeAt(0)
-                  );
-                  const blob = new Blob([audioBytes], { type: "audio/wav" });
-                  const url = URL.createObjectURL(blob);
-                  const audio = new Audio(url);
-                  audio.play();
-                  audio.onended = () => URL.revokeObjectURL(url);
-                } catch (e) {
-                  console.error("Audio playback error", e);
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            try {
+              const data = JSON.parse(line.slice(6));
+              if (data.done) {
+                if (data.audio && audioEnabled) {
+                  try {
+                    const audioBytes = Uint8Array.from(
+                      atob(data.audio),
+                      (c) => c.charCodeAt(0)
+                    );
+                    const blob = new Blob([audioBytes], { type: "audio/wav" });
+                    const url = URL.createObjectURL(blob);
+                    const audio = new Audio(url);
+                    audio.play();
+                    audio.onended = () => URL.revokeObjectURL(url);
+                  } catch (e) {
+                    console.error("Audio playback error", e);
+                  }
                 }
+                break;
               }
-              break;
-            }
 
-            if (data.token) {
-              fullContent += data.token;
-              setMessages((prev) => {
-                const updated = [...prev];
-                const last = updated[updated.length - 1];
-                if (last.role === "assistant") {
-                  updated[updated.length - 1] = {
-                    ...last,
-                    content: fullContent,
-                    isStreaming: true,
-                  };
-                }
-                return updated;
-              });
+              if (data.token) {
+                fullContent += data.token;
+                setMessages((prev) => {
+                  const updated = [...prev];
+                  const last = updated[updated.length - 1];
+                  if (last.role === "assistant") {
+                    updated[updated.length - 1] = {
+                      ...last,
+                      content: fullContent,
+                      isStreaming: true,
+                    };
+                  }
+                  return updated;
+                });
+              }
+            } catch {
+              // skip incomplete JSON
             }
-          } catch {
-            // skip incomplete JSON
           }
         }
-      }
 
-      setMessages((prev) => {
-        const updated = [...prev];
-        const last = updated[updated.length - 1];
-        if (last.role === "assistant") {
-          updated[updated.length - 1] = { ...last, isStreaming: false };
-        }
-        return updated;
-      });
+        setMessages((prev) => {
+          const updated = [...prev];
+          const last = updated[updated.length - 1];
+          if (last.role === "assistant") {
+            updated[updated.length - 1] = { ...last, isStreaming: false };
+          }
+          return updated;
+        });
 
-      // Refresh sessions
-      try {
-        const sessionsRes = await fetch("http://127.0.0.1:8000/sessions");
-        if (sessionsRes.ok) {
-          const data = await sessionsRes.json();
-          setSessions(data.sessions || []);
+        // Refresh sessions
+        try {
+          const sessionsRes = await fetch("http://127.0.0.1:8000/sessions");
+          if (sessionsRes.ok) {
+            const data = await sessionsRes.json();
+            setSessions(data.sessions || []);
+          }
+        } catch (error) {
+          console.error("Failed to refresh sessions:", error);
         }
-      } catch (error) {
-        console.error("Failed to refresh sessions:", error);
+
+        await fetchArtifacts();
       }
     } catch (error) {
-      console.error("Streaming error:", error);
+      console.error("Request error:", error);
       setIsBackendAvailable(false);
       setMessages((prev) => {
         const updated = [...prev];
@@ -325,6 +381,12 @@ export default function Home() {
     setIsCanvasMinimized(false);
   };
 
+  const handleArtifactSelect = () => {
+    restoreCanvas();
+  };
+
+  const isWorkflowCompact = isInputFocused;
+
   const toggleAudio = () => {
     setAudioEnabled((prev) => !prev);
   };
@@ -333,11 +395,13 @@ export default function Home() {
     <div className="flex h-screen overflow-hidden bg-[#0f111a] text-[#f8fafc] font-sans">
       <Sidebar
         sessions={sessions}
+        artifacts={artifacts}
         activeSessionId={sessionId}
         onSelectSession={loadSession}
         onNewChat={handleNewChat}
         onSessionDeleted={refreshSessions}
         onRequestDeleteSession={setPendingDeleteSessionId}
+        onSelectArtifact={handleArtifactSelect}
         isBackendAvailable={isBackendAvailable}
       />
 
@@ -437,12 +501,37 @@ export default function Home() {
 
           <div className="input-frame">
             <div className="input-box">
+              <div className={`workflow-select-wrap ${isWorkflowCompact ? "compact" : ""}`}>
+                <label htmlFor="workflow-select" className="workflow-label">
+                  Workflow
+                </label>
+                <select
+                  id="workflow-select"
+                  className="workflow-select"
+                  value={workflow}
+                  onChange={(e) => setWorkflow(e.target.value as "chat" | "research")}
+                  onFocus={() => setIsInputFocused(true)}
+                  onBlur={() => setIsInputFocused(false)}
+                  disabled={isLoading}
+                >
+                  <option value="chat">Chat</option>
+                  <option value="research">Research</option>
+                </select>
+              </div>
               <input
                 ref={inputRef}
                 type="text"
-                placeholder={isBackendAvailable ? "Type your message..." : "⚠️ Backend not available"}
+                placeholder={
+                  isBackendAvailable
+                    ? workflow === "research"
+                      ? "Ask Nova to research..."
+                      : "Ask Nova..."
+                    : "⚠️ Backend not available"
+                }
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onFocus={() => setIsInputFocused(true)}
+                onBlur={() => setIsInputFocused(false)}
                 onKeyDown={handleKeyDown}
                 disabled={isLoading || !isBackendAvailable}
               />

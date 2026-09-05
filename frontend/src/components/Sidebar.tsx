@@ -8,23 +8,37 @@ interface Session {
   updated_at: string;
 }
 
+interface Artifact {
+  id?: string;
+  name?: string;
+  filename?: string;
+  kind?: string;
+  folder?: string;
+  path?: string;
+  created_at?: string;
+}
+
 interface SidebarProps {
   sessions: Session[];
+  artifacts: Artifact[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
   onSessionDeleted?: () => void;
   onRequestDeleteSession?: (sessionId: string) => void;
+  onSelectArtifact?: () => void;
   isBackendAvailable?: boolean;
 }
 
 export default function Sidebar({
   sessions,
+  artifacts,
   activeSessionId,
   onSelectSession,
   onNewChat,
   onSessionDeleted,
   onRequestDeleteSession,
+  onSelectArtifact,
   isBackendAvailable = true,
 }: SidebarProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -68,9 +82,37 @@ export default function Sidebar({
 
       <div className="nav-section">
         <div className="section-title">Saved Artifacts</div>
-        <div className="nav-item" style={{ opacity: 0.5, cursor: "default" }}>
-          <div className="nav-icon-label">📁 <span>No artifacts yet</span></div>
-        </div>
+        {!isBackendAvailable ? (
+          <div className="text-xs text-red-400 px-3 py-2">
+            ⚠️ Cannot load artifacts - backend unavailable
+          </div>
+        ) : artifacts.length === 0 ? (
+          <div className="nav-item" style={{ opacity: 0.5, cursor: "default" }}>
+            <div className="nav-icon-label">📁 <span>No artifacts yet</span></div>
+          </div>
+        ) : (
+          artifacts.map((artifact) => {
+            const artifactName = artifact.name || artifact.filename || "Untitled artifact";
+            return (
+              <div
+                key={artifact.id || artifact.path || artifactName}
+                className="nav-item"
+                onClick={() => onSelectArtifact?.()}
+                style={{ cursor: "pointer" }}
+              >
+                <div className="nav-icon-label">
+                  <span>📄</span>
+                  <span>{artifactName}</span>
+                </div>
+                {artifact.kind && (
+                  <div className="nav-meta" style={{ textTransform: "capitalize" }}>
+                    {artifact.kind}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
       </div>
 
       <div className="nav-section">

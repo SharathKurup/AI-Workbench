@@ -466,6 +466,49 @@ body {
   max-width: 850px;
   margin: 0 auto;
 }
+.workflow-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: rgba(17, 24, 39, 0.7);
+  margin-right: 12px;
+  transition: all 0.2s ease;
+  min-width: 120px;
+}
+.workflow-select-wrap.compact {
+  min-width: 88px;
+  padding: 7px 10px;
+}
+.workflow-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.workflow-select-wrap.compact .workflow-label {
+  display: none;
+}
+.workflow-select {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+  min-width: 0;
+}
+.workflow-select-wrap.compact .workflow-select {
+  width: 100%;
+  text-align: center;
+}
+.workflow-select option {
+  background: #0f111a;
+  color: var(--text-primary);
+}
 .input-box {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-subtle);
@@ -474,6 +517,7 @@ body {
   align-items: center;
   padding: 8px 8px 8px 18px;
   transition: all 0.25s ease;
+  flex: 1;
 }
 .input-box:focus-within {
   border-color: var(--accent-teal);
