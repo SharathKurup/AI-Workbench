@@ -9,6 +9,7 @@ pandas
 psutil
 trafilatura
 certifi
+requests
 
 # for tts
 sounddevice 
