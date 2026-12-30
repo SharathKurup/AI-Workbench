@@ -215,6 +215,7 @@ The **Research** workflow in the interface is a placeholder and does not perform
 | POST | `/sessions/delete` | Delete a session |
 | GET | `/history?session_id=...` | Messages in a session |
 | GET | `/artifacts` | List saved files |
+| GET | `/artifacts/{artifact_id}` | Read one saved file with its content |
 | POST | `/artifacts/save` | Save a file |
 | POST | `/tts` | Convert text to speech |
 

@@ -20,7 +20,6 @@ Template output: always .html
 from __future__ import annotations
 
 from pathlib import Path
-from re import search, DOTALL, IGNORECASE
 from typing import Optional, Dict, Any, List
 from datetime import datetime, UTC
 import json
@@ -50,6 +49,13 @@ ARTIFACT_KIND_TO_FOLDER = {
     "export": "exports",
     "temp": "temp",
     "temporary": "temp",
+}
+
+FOLDER_TO_ARTIFACT_KIND = {
+    "notes": "notes",
+    "dashboards": "dashboard",
+    "exports": "export",
+    "temp": "temp",
 }
 
 DEFAULT_ARTIFACT_KIND = "notes"
@@ -166,18 +172,15 @@ def _build_target_path(folder: str, filename: str) -> Path:
 def render_html_template(template: str, body: str, title: Optional[str] = None) -> str:
     """Render a modern HTML layout wrapping `body`.
 
-    `body` is expected to be inner HTML content only (no doctype, html, head, or body tags).
-    If the model passes a full HTML document, the body content is extracted automatically.
+    `body` is normally inner HTML content only. A full HTML document is returned
+    as it is, so its own styles are kept.
     """
-    # Guard: if the model passed a full HTML document, extract just the body content
+    # A full HTML document brings its own <head> and CSS, so keep it unchanged.
+    # Wrapping only its <body> would throw the design away.
     body_stripped = body.strip()
-    if body_stripped.lower().startswith("<!doctype") or body_stripped.lower().startswith("<html"):
-        match = search(r"<body[^>]*>(.*?)</body>", body_stripped, DOTALL | IGNORECASE)
-        if match:
-            body = match.group(1).strip()
-            writelog("render_html_template: stripped full HTML document from body content", "warning")
-        else:
-            writelog("render_html_template: could not extract body from full HTML input, using as-is", "warning")
+    if body_stripped.lower().startswith(("<!doctype", "<html")):
+        writelog("render_html_template: full HTML document received, keeping its own styles", "info")
+        return body_stripped
 
     title_text = title or "Report"
     css = (
@@ -288,28 +291,58 @@ def list_artifacts() -> List[Dict[str, Any]]:
     return _read_artifact_index()
 
 
-def save_artifact(kind: Optional[str], filename: str, content: str, *, template: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def read_artifact(artifact_id: str) -> Optional[Dict[str, Any]]:
+    """Return an indexed artifact with its file content, or None if unavailable."""
+    entry = next((e for e in _read_artifact_index() if e.get("id") == artifact_id), None)
+    if entry is None:
+        return None
+    try:
+        _validate_folder(entry["folder"])
+        target = _build_target_path(entry["folder"], entry["filename"])
+        return {**entry, "content": FileHandler().read(target)}
+    except (KeyError, ValueError, OSError) as exc:
+        writelog(f"Artifact read failed | id={artifact_id} | error={exc}", "error")
+        return None
+
+
+def save_artifact(
+    kind: Optional[str],
+    filename: str,
+    content: str,
+    *,
+    template: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    folder: Optional[str] = None,
+) -> Dict[str, Any]:
     """Persist an artifact in the correct workspace folder and register it in a unified index."""
     resolved_kind = _resolve_artifact_kind(kind, filename=filename, template=template)
-    folder = ARTIFACT_KIND_TO_FOLDER[resolved_kind]
-    result = file_io(folder, filename, content, template=template)
+    target_folder = folder or ARTIFACT_KIND_TO_FOLDER[resolved_kind]
+    result = file_io(target_folder, filename, content, template=template)
     if not result.get("success"):
         return result
 
+    entries = _read_artifact_index()
+    # Saving the same file again updates its entry instead of adding a duplicate.
+    previous = next(
+        (e for e in entries if e.get("folder") == target_folder and e.get("filename") == result["filename"]),
+        None,
+    )
+    now = datetime.now(UTC)
     entry = {
-        "id": f"artifact-{datetime.now(UTC).strftime('%Y%m%d%H%M%S%f')}",
+        "id": previous["id"] if previous else f"artifact-{now.strftime('%Y%m%d%H%M%S%f')}",
         "kind": resolved_kind,
-        "folder": folder,
+        "folder": target_folder,
         "filename": result["filename"],
         "path": result["path"],
         "name": result["filename"],
-        "created_at": datetime.now(UTC).isoformat(),
-        "updated_at": datetime.now(UTC).isoformat(),
+        "created_at": previous["created_at"] if previous else now.isoformat(),
+        "updated_at": now.isoformat(),
     }
     if metadata:
         entry.update(metadata)
 
-    entries = _read_artifact_index()
+    if previous:
+        entries.remove(previous)
     entries.append(entry)
     _write_artifact_index(entries)
     result["kind"] = resolved_kind
@@ -368,7 +401,14 @@ async def file_io_execute(args: Dict[str, Any]) -> Dict[str, Any]:
     if not folder or not filename:
         return {"success": False, "error": "Missing required parameters 'folder' or 'filename'."}
 
-    return file_io(folder, filename, content, template=template)
+    # Register tool-created files so they are returned by GET /artifacts.
+    return save_artifact(
+        kind=FOLDER_TO_ARTIFACT_KIND.get(folder),
+        filename=filename,
+        content=content,
+        template=template,
+        folder=folder,
+    )
 
 
 file_io_tool = Tool(
@@ -397,8 +437,8 @@ file_io_tool = Tool(
             "content": {
                 "type": "string",
                 "description": (
-                    "Content to write. When using a template, provide only the inner body HTML "
-                    "with no doctype, html, head, or body tags. "
+                    "Content to write. When using a template, provide only the inner body HTML. "
+                    "For a custom design, provide a full HTML document with its own CSS instead. "
                     "For plain files, provide the full content."
                 ),
             },

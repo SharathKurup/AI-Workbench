@@ -1,4 +1,5 @@
 from log_config import writelog
+from urllib.parse import urlparse
 
 '''
 1. score is already a composite rank SearXNG computes score based on positions across engines — Wikipedia got score: 3 
@@ -83,7 +84,10 @@ def avg_position(result: dict)->float:
 def get_domain(result: dict)-> str:
     """Extract domain from parsed_url — already done by SearXNG"""
     try:
-        return result["parsed_url"][1].replace("www.", "")
+        parsed_url = result.get("parsed_url")
+        if parsed_url and len(parsed_url) > 1:
+            return parsed_url[1].replace("www.", "")
+        return urlparse(result.get("url", "")).netloc.replace("www.", "")
     except (KeyError, IndexError):
         return ""
 

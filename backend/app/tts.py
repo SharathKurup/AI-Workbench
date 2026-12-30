@@ -9,6 +9,8 @@ def extract_tts(content: str) -> tuple[str, str]:
         tts_content = match.group(1).strip()
         # display_content = content[:match.start()].strip()
         display_content = content[match.end():].strip()
+        # Remove the "2. Display version:" label the model copies from tts.txt
+        display_content = re.sub(r'^[\s*#]*(?:2\.\s*)?[*#]*Display version(?:\*+:|:\**)\s*', '', display_content, flags=re.IGNORECASE)
         # Remove trailing markdown artifacts like *** 
         display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
         return display_content, tts_content

@@ -2,13 +2,13 @@ import atexit
 from constants import config
 from ollama_chat import chat_with_model
 from log_config import writelog
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 import uvicorn
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability
 from prompts.prompt import getPrompts
-from parser import parse_calls
+from parser import parse_calls, has_text_tool_call, extract_unsaved_page
 from response_parser import parse_model_response
 import re
 from tool_executor import execute_calls
@@ -21,7 +21,7 @@ from tts import speak_raw, extract_tts,speak
 import base64
 from fastapi.responses import Response
 from contextlib import asynccontextmanager
-from tools.file_io import save_artifact, list_artifacts
+from tools.file_io import save_artifact, list_artifacts, read_artifact
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -153,29 +153,26 @@ def ensure_news_links(content: str, results: list) -> str:
     return content + sources_block
 
 
-def _is_successful_websearch_result(result):
-    """Return True when the tool output contains usable content for a final answer."""
-    if not isinstance(result, dict) or result.get("tool") != "get_websearch":
-        return False
+MAX_ITERATIONS_FALLBACK = "I used the maximum number of tool calls without finishing this request. Please try again or simplify it."
 
-    raw = result.get("raw")
-    if not isinstance(raw, str):
-        return False
+EMPTY_REPLY_CORRECTION = (
+    "Your last reply was empty. Continue with the original request: call the next tool you need, "
+    "or write the final answer."
+)
 
-    text = raw.strip().lower()
-    if not text:
-        return False
+EMPTY_REPLY_FALLBACK = "The model returned an empty reply, so this request was not completed. Please try again."
 
-    empty_markers = (
-        "no results found",
-        "failed to fetch web search results",
-        "search timed out",
-        "search service unavailable",
-        "no usable content found",
-        "search error:",
-        "error executing get_websearch",
-    )
-    return not any(marker in text for marker in empty_markers)
+MAX_TEXT_CALL_RETRIES = 2
+
+TEXT_CALL_CORRECTION = (
+    "Your last reply wrote a tool call as plain text, so nothing was executed and no file was saved. "
+    "Make the call again using the tool-calling interface. Do not write the call in your reply."
+)
+
+TEXT_CALL_FALLBACK = (
+    "I tried to use a tool, but the call was not made correctly, so nothing was executed or saved. "
+    "Please try again."
+)
 
 
 def chat_loop(user_input, messages_list, session_id: str | None = None):
@@ -189,11 +186,17 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
     seen_calls = set()
     last_tool_results = []
     search_retry_count = 0
+    text_call_retries = 0
+    empty_reply_retried = False
+    file_saved = False
     
     while True:
-        if iteration >= max_iterations:
+        if iteration > max_iterations:
             writelog(f"Max tool iterations ({max_iterations}) reached, forcing stop", "warning")
-            return content
+            messages_list.append({"role": "assistant", "content": MAX_ITERATIONS_FALLBACK})
+            if session_id:
+                manager.append_message(session_id, "assistant", MAX_ITERATIONS_FALLBACK)
+            return MAX_ITERATIONS_FALLBACK
 
         # Validate messages_list before sending to the model
         for m in messages_list:
@@ -202,7 +205,9 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                 raise ValueError(f"Message content must be string. Got {type(c)} in message: {m}")
 
         writelog("Calling Ollama API", "info")
-        response = chat_with_model(MODEL_NAME, messages_list, tools=app.state.ollama_tools)
+        # After the last allowed round, withhold the tools so the model has to answer.
+        tools = app.state.ollama_tools if iteration < max_iterations else None
+        response = chat_with_model(MODEL_NAME, messages_list, tools=tools)
         content = response.get("content", "")
 
         # We must detect tool calls first. If this response contains tool
@@ -218,12 +223,24 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
         # intermediate message and loop to execute tools. Do NOT parse
         # or store any <tts> at this stage.
         if calls:
-            messages_list.append({"role": "assistant", "content": content})
-            if session_id:
-                manager.append_message(session_id, "assistant", content)
+            assistant_message = {"role": "assistant", "content": content}
+            if app.state.is_tool:
+                # Show the model its own calls. Without them it cannot tell what
+                # the tool results answer, and it repeats the same call.
+                assistant_message["tool_calls"] = [
+                    {"function": {"name": c["function"]["name"], "arguments": dict(c["function"]["arguments"] or {})}}
+                    for c in calls
+                ]
+            # Kept in memory for this request only. The session stores just the
+            # user's message and the final answer.
+            messages_list.append(assistant_message)
 
             results, combined_response = execute_calls(calls, user_input, native=app.state.is_tool, seen_calls=seen_calls)
             last_tool_results = results
+            file_saved = file_saved or any(
+                r["tool"] == "file_io" and isinstance(r["raw"], dict) and r["raw"].get("success")
+                for r in results
+            )
 
             search_tool_results = [r for r in results if r.get("tool") == "get_websearch"]
             if search_tool_results:
@@ -253,14 +270,6 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                     search_retry_count = 0
 
             tool_message = build_tool_message(results, combined_response, user_input)
-            if any(_is_successful_websearch_result(result) for result in results):
-                writelog("Stopping tool loop after successful web-search result with usable content", "warning")
-                if isinstance(tool_message, list):
-                    messages_list.extend(tool_message)
-                else:
-                    messages_list.append(tool_message)
-                return combined_response
-
             if isinstance(tool_message, list):
                 messages_list.extend(tool_message)
             else:
@@ -269,11 +278,52 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             iteration += 1
             continue
 
+        # Native mode only: the model sometimes writes the finished page in its
+        # reply and claims it was saved. Save it here, because asking again would
+        # mean generating the whole page a second time.
+        page = extract_unsaved_page(content) if app.state.is_tool and not file_saved else None
+        if page:
+            saved = save_artifact(kind="export", filename=page["filename"], content=page["html"])
+            if saved.get("success"):
+                writelog(f"Model wrote a page without calling file_io; saved it as {saved['filename']}", "warning")
+                content = f"{page['reply']}\n\nFile saved: `{saved['folder']}/{saved['filename']}`"
+                file_saved = True
+
+        # Native mode only: the model sometimes writes a call as text instead of
+        # making it, then claims it worked. Ask it to make a real call. These
+        # messages are not saved to the session.
+        if app.state.is_tool and has_text_tool_call(content):
+            if text_call_retries >= MAX_TEXT_CALL_RETRIES:
+                writelog("Model kept writing tool calls as text; giving up", "warning")
+                messages_list.append({"role": "assistant", "content": TEXT_CALL_FALLBACK})
+                if session_id:
+                    manager.append_message(session_id, "assistant", TEXT_CALL_FALLBACK)
+                return TEXT_CALL_FALLBACK
+            text_call_retries += 1
+            writelog(f"Tool call written as text; asking for a real call ({text_call_retries}/{MAX_TEXT_CALL_RETRIES})", "warning")
+            messages_list.append({"role": "assistant", "content": content})
+            messages_list.append({"role": "user", "content": TEXT_CALL_CORRECTION})
+            continue
+
         # No tool calls detected — this is the final model response. Now
         # parse out any <tts> section and store/display appropriately.
         parsed = parse_model_response(content)
         display = parsed.display.strip() if parsed.display else ""
         tts_text = parsed.tts
+
+        if not display and tts_text:
+            # Only the spoken part was written, so show that text as well.
+            display = tts_text
+            content = f"<tts>{tts_text}</tts>\n\n{tts_text}"
+
+        if not display:
+            if not empty_reply_retried:
+                empty_reply_retried = True
+                writelog("Model returned an empty reply; asking once more", "warning")
+                messages_list.append({"role": "user", "content": EMPTY_REPLY_CORRECTION})
+                continue
+            writelog("Model returned an empty reply again; giving up", "warning")
+            display = content = EMPTY_REPLY_FALLBACK
 
         # Append assistant display-only message to the local messages list
         messages_list.append({"role": "assistant", "content": display})
@@ -409,6 +459,13 @@ def research_endpoint(message: Message):
 @app.get("/artifacts")
 def list_artifacts_endpoint():
     return {"artifacts": list_artifacts()}
+
+@app.get("/artifacts/{artifact_id}")
+def read_artifact_endpoint(artifact_id: str):
+    artifact = read_artifact(artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    return {"artifact": artifact}
 
 @app.post("/artifacts/save")
 def save_artifact_endpoint(payload: ArtifactSaveRequest):

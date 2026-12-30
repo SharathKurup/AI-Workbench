@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import ChatMessage from "@/app/ChatMessage";
 import Sidebar from "@/components/Sidebar";
 import ArtifactsPanel from "@/components/ArtifactsPanel";
+import type { Artifact } from "@/types";
 
 interface Message {
   role: "user" | "assistant";
@@ -18,16 +19,6 @@ interface Session {
   updated_at: string;
 }
 
-interface Artifact {
-  id?: string;
-  name?: string;
-  filename?: string;
-  kind?: string;
-  folder?: string;
-  path?: string;
-  created_at?: string;
-}
-
 export default function Home() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -35,6 +26,7 @@ export default function Home() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
   const [workflow, setWorkflow] = useState<"chat" | "research">("chat");
@@ -46,20 +38,23 @@ export default function Home() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const fetchArtifacts = async () => {
+  const fetchArtifacts = async (): Promise<Artifact[] | null> => {
     try {
       const res = await fetch("http://127.0.0.1:8000/artifacts");
       if (!res.ok) {
         console.error("Failed to fetch artifacts:", res.status);
         setIsBackendAvailable(false);
-        return;
+        return null;
       }
       const data = await res.json();
-      setArtifacts(data.artifacts || []);
+      const latest: Artifact[] = data.artifacts || [];
+      setArtifacts(latest);
       setIsBackendAvailable(true);
+      return latest;
     } catch (error) {
       console.error("Failed to fetch artifacts:", error);
       setIsBackendAvailable(false);
+      return null;
     }
   };
 
@@ -342,7 +337,14 @@ export default function Home() {
           console.error("Failed to refresh sessions:", error);
         }
 
-        await fetchArtifacts();
+        // Open the file this reply created or updated. The backend keeps the
+        // most recently saved artifact last.
+        const latest = await fetchArtifacts();
+        const newest = latest?.at(-1);
+        const known = artifacts.find((a) => a.id === newest?.id);
+        if (newest && known?.updated_at !== newest.updated_at) {
+          handleArtifactSelect(newest);
+        }
       }
     } catch (error) {
       console.error("Request error:", error);
@@ -381,7 +383,8 @@ export default function Home() {
     setIsCanvasMinimized(false);
   };
 
-  const handleArtifactSelect = () => {
+  const handleArtifactSelect = (artifact: Artifact) => {
+    setSelectedArtifact(artifact);
     restoreCanvas();
   };
 
@@ -551,7 +554,7 @@ export default function Home() {
           </div>
         </div>
 
-        <ArtifactsPanel isMinimized={isCanvasMinimized} onToggleMinimize={toggleCanvas} />
+        <ArtifactsPanel artifact={selectedArtifact} isMinimized={isCanvasMinimized} onToggleMinimize={toggleCanvas} />
       </div>
     </div>
   );

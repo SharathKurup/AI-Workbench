@@ -1,18 +1,105 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { Artifact } from "@/types";
 
 interface ArtifactsPanelProps {
+  artifact: Artifact | null;
   isMinimized: boolean;
   onToggleMinimize: (minimize: boolean) => void;
 }
 
-export default function ArtifactsPanel({ isMinimized, onToggleMinimize }: ArtifactsPanelProps) {
+interface LoadedArtifact {
+  key: string;
+  content: string | null;
+}
+
+// Pages are written by a model, so treat them as untrusted. The sandbox lets
+// scripts draw the page but gives them no access to this app, and this policy
+// stops them from sending requests, for example to the backend.
+const PREVIEW_POLICY =
+  `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; ` +
+  `script-src 'unsafe-inline'; style-src 'unsafe-inline' https:; font-src https: data:; img-src https: data:">`;
+
+function ArtifactContent({ filename, content }: { filename: string; content: string }) {
+  if (/\.html?$/i.test(filename)) {
+    return (
+      <iframe
+        className="artifact-frame"
+        title={filename}
+        sandbox="allow-scripts"
+        srcDoc={PREVIEW_POLICY + content}
+      />
+    );
+  }
+  if (/\.md$/i.test(filename)) {
+    return (
+      <div className="artifact-text">
+        <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      </div>
+    );
+  }
+  return <pre className="artifact-text">{content}</pre>;
+}
+
+export default function ArtifactsPanel({ artifact, isMinimized, onToggleMinimize }: ArtifactsPanelProps) {
+  const [loaded, setLoaded] = useState<LoadedArtifact | null>(null);
+
+  const id = artifact?.id;
+  const filename = artifact?.filename || artifact?.name || "Untitled artifact";
+  // updated_at is part of the key so a file saved again is loaded again.
+  const key = `${id}:${artifact?.updated_at}`;
+
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+
+    const load = async () => {
+      try {
+        const res = await fetch(`http://127.0.0.1:8000/artifacts/${encodeURIComponent(id)}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
+        const data = await res.json();
+        setLoaded({ key, content: data.artifact.content });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error("Failed to load artifact:", error);
+        setLoaded({ key, content: null });
+      }
+    };
+    load();
+
+    // Ignore a slow response if another artifact is selected meanwhile.
+    return () => controller.abort();
+  }, [id, key]);
+
+  const current = loaded?.key === key ? loaded : null;
+
+  const renderBody = () => {
+    if (!artifact) {
+      return (
+        <div className="artifact-message">
+          <div className="text-3xl mb-2">📁</div>
+          <p>No artifact selected</p>
+          <p className="text-xs text-gray-600 mt-1">Choose a saved artifact, or ask Nova to create one.</p>
+        </div>
+      );
+    }
+    if (!current) return <div className="artifact-message">Loading...</div>;
+    if (current.content === null) {
+      return <div className="artifact-message">Could not load this artifact.</div>;
+    }
+    return <ArtifactContent filename={filename} content={current.content} />;
+  };
+
   return (
     <section className={`artifacts-canvas ${isMinimized ? "minimized" : ""}`}>
       <header className="canvas-header">
         <div className="canvas-title-group">
-          <h3>Artifacts</h3>
+          <h3>{artifact ? filename : "Artifacts"}</h3>
           <span className="canvas-tag">Preview</span>
         </div>
         <div className="canvas-actions">
@@ -21,13 +108,7 @@ export default function ArtifactsPanel({ isMinimized, onToggleMinimize }: Artifa
           </button>
         </div>
       </header>
-      <div className="canvas-body flex items-center justify-center text-gray-500 text-sm">
-        <div className="text-center">
-          <div className="text-3xl mb-2">📁</div>
-          <p>No artifacts available</p>
-          <p className="text-xs text-gray-600 mt-1">Artifacts will appear here once generated.</p>
-        </div>
-      </div>
+      <div className="canvas-body">{renderBody()}</div>
     </section>
   );
 }

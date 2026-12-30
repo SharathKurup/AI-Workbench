@@ -5,6 +5,7 @@ from .helpers import web_search_helper
 from .helpers.request_helper import WebSearchRequest, RequestTimeoutError, RequestConnectionError, RequestHTTPError
 import certifi
 from trafilatura.settings import use_config
+from urllib.parse import urlparse
 
 # Optimize by initializing globally ONCE when the module loads
 SCRAPER_CONFIG = use_config()
@@ -97,7 +98,32 @@ def get_websearch(query: str) -> str:
     #     return f"Search error: {str(e)}"
 
 def process_websearch(response):
-    results = response.get("results", [])
+    results = list(response.get("results", []))
+
+    # SearXNG can return a Wikipedia answer in `infoboxes` without adding a
+    # normal search result. Convert those entries to the same shape so they
+    # are not discarded as an empty search response.
+    for infobox in response.get("infoboxes", []):
+        url = infobox.get("id") or next(
+            (item.get("url") for item in infobox.get("urls", []) if item.get("url")),
+            "",
+        )
+        content = (infobox.get("content") or "").strip()
+        if not url or not content:
+            continue
+        results.append(
+            {
+                "url": url,
+                "title": infobox.get("infobox")
+                or infobox.get("title")
+                or urlparse(url).path.rsplit("/", 1)[-1].replace("_", " "),
+                "content": content,
+                "score": infobox.get("score", 0),
+                "engines": infobox.get("engines", [infobox.get("engine", "wikipedia")]),
+                "parsed_url": infobox.get("parsed_url"),
+                "positions": infobox.get("positions", []),
+            }
+        )
 
     if not results:
         return "No results found."

@@ -1,21 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
+import type { Artifact } from "@/types";
 
 interface Session {
   session_id: string;
   title: string;
   updated_at: string;
-}
-
-interface Artifact {
-  id?: string;
-  name?: string;
-  filename?: string;
-  kind?: string;
-  folder?: string;
-  path?: string;
-  created_at?: string;
 }
 
 interface SidebarProps {
@@ -26,7 +17,7 @@ interface SidebarProps {
   onNewChat: () => void;
   onSessionDeleted?: () => void;
   onRequestDeleteSession?: (sessionId: string) => void;
-  onSelectArtifact?: () => void;
+  onSelectArtifact?: (artifact: Artifact) => void;
   isBackendAvailable?: boolean;
 }
 
@@ -97,7 +88,7 @@ export default function Sidebar({
               <div
                 key={artifact.id || artifact.path || artifactName}
                 className="nav-item"
-                onClick={() => onSelectArtifact?.()}
+                onClick={() => onSelectArtifact?.(artifact)}
                 style={{ cursor: "pointer" }}
               >
                 <div className="nav-icon-label">
