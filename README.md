@@ -6,7 +6,7 @@ It is also a learning project. The chat loop, tool calling and streaming are wri
 
 ## Features
 
-- **Chat** with saved conversations. Answers appear as they are written.
+- **Chat** with saved conversations, which get a short title and can be renamed. Answers appear as they are written.
 - **Tools** for weather, news, web search, time, places and saving files. The model decides when to use them.
 - **Saved files** such as HTML pages and notes, with a safe preview beside the chat.
 - **Live status:** the current step, time taken, tokens and speed, for each answer and in a status panel.
@@ -92,6 +92,7 @@ Create a file named `.env` inside `backend/`, then fill in your own values:
 MODEL_NAME=gemma4:e4b
 # OLLAMA_NUM_CTX=
 # OLLAMA_THINK=
+# TITLE_MODEL=llama3.2:1b
 
 # Another model service instead of Ollama (optional)
 # LLM_PROVIDER=openai_compatible
@@ -137,6 +138,7 @@ IS_TTS_FORMATTING=
 | `IS_TTS_FORMATTING` | No | `true` to have chat answers spoken, otherwise `false` (default) |
 | `OLLAMA_NUM_CTX` | No | Context window size, a whole number (default `8192`) |
 | `OLLAMA_THINK` | No | `true` to enable thinking on models that support it (default `false`) |
+| `TITLE_MODEL` | No | A small Ollama model that writes chat titles, such as `llama3.2:1b`. If blank, the first message is the title |
 | `LLM_PROVIDER` | No | `ollama` (default) or `openai_compatible` |
 | `LLM_BASE_URL` | For `openai_compatible` | Address of the service, usually ending in `/v1` |
 | `LLM_API_KEY` | No | API key of the service. Leave blank for a local server without one |
@@ -152,6 +154,18 @@ IS_TTS_FORMATTING=
 
 > **Never commit `.env`.** It holds your API keys. The repository's `.gitignore` already excludes it.
 
+#### Chat titles
+
+By default a chat is named after your first message. To get short titles instead, download a small model and set `TITLE_MODEL`:
+
+```bash
+ollama pull llama3.2:1b
+```
+
+After the first answer, this model writes a title in the background. It runs on the processor, so the main model keeps the graphics card, and it unloads after a minute. A greeting such as "hi" is skipped until you ask something. You can rename any chat from its **⋯** menu, and a title you chose is never replaced.
+
+It needs Ollama to be running, even if your main model is on another service.
+
 #### Using another model service
 
 By default everything runs on your computer with Ollama. You can instead use any service with an OpenAI-compatible "chat completions" API, such as OpenAI, DeepSeek, OpenRouter, LM Studio or vLLM:
@@ -164,7 +178,7 @@ MODEL_NAME=
 ```
 
 - **Privacy:** with an online service, your messages, the conversation so far and all tool results are sent to that company, and it may charge you for them.
-- **Ollama is not needed** in this mode. The `OLLAMA_*` properties have no effect.
+- **Ollama is not needed** in this mode, unless you set `TITLE_MODEL`. The `OLLAMA_*` properties have no effect.
 - **DeepSeek:** turn thinking off with `LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}`. With thinking on, its API expects earlier thinking to be sent back, which this app does not store.
 - **Models served by Ollama** work best with `LLM_PROVIDER=ollama`, which can also set the context size.
 
@@ -329,7 +343,7 @@ Local models make mistakes that larger ones rarely do. A prompt makes good behav
 Everything is inside `backend/workspace/`, which Git ignores:
 
 - `sessions/`: one JSON file per conversation, plus `metadata.json` for the list
-- `notes/`, `dashboards/`, `exports/`: files the assistant saved
+- `dashboards/` (HTML pages), `notes/` (`.md` and `.txt`), `exports/` (`.json` and `.xml`): files the assistant saved. The app chooses the folder from the file type
 - `artifacts.json`: the list of saved files
 
 Deleting a conversation or a file in the interface removes it from this folder.
@@ -338,6 +352,7 @@ Deleting a conversation or a file in the interface removes it from this folder.
 
 - Generated pages are previewed in a sandboxed frame that cannot reach the app or make network requests.
 - Session and file IDs are checked, so a request cannot read or delete files outside the workspace.
+- The model can save files only in its own folders. It cannot change saved chats or the list of files.
 - The backend accepts connections only from your own computer by default.
 
 ### What leaves your computer
@@ -367,6 +382,8 @@ A service with the OpenAI format needs only settings in `.env`. For another form
 | GET | `/status` | The model service's state, the request in progress and the last 10 requests |
 | POST | `/research` | Research workflow (placeholder) |
 | GET | `/sessions` | List saved sessions |
+| PATCH | `/sessions/{session_id}` | Rename a session |
+| POST | `/sessions/{session_id}/title` | Write a short title, if `TITLE_MODEL` is set |
 | POST | `/sessions/delete` | Delete a session |
 | GET | `/history?session_id=...` | Messages in a session |
 | GET | `/artifacts` | List saved files |
@@ -388,6 +405,7 @@ AI-Workbench/
 │   │   ├── tool_executor.py    # Runs tool calls
 │   │   ├── parser.py           # Finds tool calls and false claims in text
 │   │   ├── session_manager.py  # Saves chat sessions
+│   │   ├── titles.py           # Writes short chat titles
 │   │   ├── tts.py              # Text-to-speech
 │   │   ├── prompts/            # System prompts
 │   │   └── tools/              # Tools and their registry
@@ -417,6 +435,7 @@ AI-Workbench/
 | `No module named ...` | Activate the virtual environment and run `pip install -r requirements.txt` again. |
 | `invalid literal for int()` at startup | `OLLAMA_NUM_CTX` or `BACKEND_PORT` is not a number. |
 | `Ollama was not found` or `Ollama did not start` | Check that `ollama --version` works, or run `ollama serve` yourself first. |
+| Chat titles stay as the first message | Check that `TITLE_MODEL` is set and appears in `ollama list`, then restart the backend. Chats created earlier keep their titles. |
 | Model not found | Compare `MODEL_NAME` with the output of `ollama list`. |
 | "Cannot connect to backend server" in the interface | Check that the backend is running, and that `NEXT_PUBLIC_API_URL` matches its address if you changed it. |
 | Requests blocked by CORS | Add the address you open the interface from to `FRONTEND_ORIGINS`. |

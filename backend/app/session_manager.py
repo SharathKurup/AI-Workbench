@@ -1,15 +1,31 @@
 from __future__ import annotations
 
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 from typing import List, Dict, Any
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
 from file_handler import FileHandler
+from titles import is_greeting
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+
+
+def _locked(method):
+    """Run one session operation at a time.
+
+    Most of them read a file, change it and write it back. A title or a rename can
+    arrive while a reply is being saved, and one of the changes would be lost.
+    """
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 class SessionNotFoundError(FileNotFoundError):
@@ -18,6 +34,7 @@ class SessionNotFoundError(FileNotFoundError):
 
 class SessionManager:
     def __init__(self, base_path: Path | str = "workspace/sessions"):
+        self._lock = RLock()
         self.base = Path(base_path)
         self.base.mkdir(parents=True, exist_ok=True)
         self.metadata_path = self.base / "metadata.json"
@@ -91,6 +108,7 @@ class SessionManager:
             meta.append({"session_id": session_id, "title": title, "updated_at": updated_at})
         self._write_metadata(meta)
 
+    @_locked
     def create_session(self, system_instruction: str) -> str:
         session_id = str(uuid4())
         # Use a friendly default title for new chats. Later we may auto-rename
@@ -114,12 +132,14 @@ class SessionManager:
 
         return session_id
 
+    @_locked
     def load_session(self, session_id: str) -> Dict[str, Any]:
         path = self._session_path(session_id)
         if not path.exists():
             raise SessionNotFoundError(f"Session not found: {session_id}")
         return self.fh.read_json(path)
 
+    @_locked
     def append_message(self, session_id: str, role: str, content: str, tts: str | None = None, stats: dict | None = None):
         session = self.load_session(session_id)
         # Accept optional tts-aware content; callers should provide plain display
@@ -147,8 +167,9 @@ class SessionManager:
             if current_title in ("New Chat", "New Session", "", None):
                 derived = self._derive_title_from_message(content)
                 # Avoid trivial titles like 'Hi' or empty results
-                if derived and len(derived) > 2:
+                if derived and len(derived) > 2 and not is_greeting(str(content)):
                     session["title"] = derived
+                    session["title_by"] = "message"  # may be replaced by a better one
 
         msg = {"role": role, "content": serial_content}
         if tts:
@@ -159,6 +180,7 @@ class SessionManager:
         session["updated_at"] = _now_iso()
         self.save_session(session)
 
+    @_locked
     def get_llm_messages(self, session_id: str) -> List[Dict[str, Any]]:
         """Return a cleaned list of messages suitable for sending to an LLM.
 
@@ -217,6 +239,7 @@ class SessionManager:
         title = stripped[:60]
         return title or "New Chat"
 
+    @_locked
     def save_session(self, session: Dict[str, Any]):
         session_id = session.get("session_id")
         if not session_id:
@@ -226,21 +249,53 @@ class SessionManager:
         # update metadata via single helper
         self._upsert_metadata(session_id, session.get("title", ""), session.get("updated_at", _now_iso()))
 
+    @_locked
     def list_sessions(self) -> List[Dict[str, Any]]:
         # Return sessions sorted by most recently updated first
         metadata = self._read_metadata()
         return sorted(metadata, key=lambda x: x.get("updated_at", ""), reverse=True)
 
+    @_locked
     def rename_session(self, session_id: str, title: str):
+        """Set the title the user chose. It is never replaced automatically."""
+        self._set_title(session_id, title, "user")
+
+    @_locked
+    def question_for_title(self, session_id: str) -> str | None:
+        """Return the message to make a title from, or None if none is needed."""
+        session = self.load_session(session_id)
+        if session.get("title_by") != "message":
+            return None
+        return next(
+            (m["content"] for m in session["messages"]
+             if m.get("role") == "user" and not is_greeting(str(m["content"]))),
+            None,
+        )
+
+    @_locked
+    def set_written_title(self, session_id: str, title: str | None) -> bool:
+        """Save the small model's title, unless the user renamed the chat meanwhile.
+
+        None means it wrote nothing usable: keep the title and do not ask again.
+        """
+        session = self.load_session(session_id)
+        if session.get("title_by") != "message":
+            return False
+        self._set_title(session_id, title or session["title"], "model")
+        return title is not None
+
+    def _set_title(self, session_id: str, title: str, title_by: str):
+        # updated_at stays the same, so the chat keeps its place in the sidebar.
         session = self.load_session(session_id)
         session["title"] = title
-        session["updated_at"] = _now_iso()
+        session["title_by"] = title_by
         self.save_session(session)
 
     def session_exists(self, session_id: str) -> bool:
         """Return True if the session file exists on disk."""
         return self._session_path(session_id).exists()
 
+    @_locked
     def delete_session(self, session_id: str) -> bool:
         # delete file
         deleted = self.fh.delete(self._session_path(session_id))
@@ -263,7 +318,5 @@ class SessionManager:
                 f"Session not found: {session_id}. Call create_session() to create a new session."
             )
 
-    # TODO: Add support for file locking and concurrent metadata writes to
-    # prevent races across multiple tabs or requests.
     # TODO: Session size management (e.g. MAX_MESSAGES trimming) to avoid
     # extremely large session files in the future.

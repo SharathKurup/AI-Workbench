@@ -12,7 +12,7 @@ Developer notes on template rules:
 - For plain files with no template, the extension must be in ALLOWED_EXTENSIONS.
 - To save XML, CSV, or other formats without a template, use .txt as the extension.
 
-Valid folders: sessions, exports, notes, dashboards, prompts, uploads, temp
+Valid folders: exports, notes, dashboards, prompts, uploads, temp
 Valid extensions (no template): .txt, .md, .html, .json
 Template output: always .html
 """
@@ -35,8 +35,9 @@ WORKSPACE_ROOT = Path(config.WORKSPACE_DIR)
 # this while changing the index, so neither change is lost.
 _index_lock = threading.Lock()
 
+# "sessions" is left out on purpose: it holds the chats, which only
+# session_manager.py may change.
 ALLOWED_FOLDERS = {
-    "sessions",
     "exports",
     "notes",
     "dashboards",
@@ -64,33 +65,23 @@ FOLDER_TO_ARTIFACT_KIND = {
     "temp": "temp",
 }
 
+# Where the model's files go; any other type goes to "notes". The model does not
+# choose the folder, because it picked different ones for the same kind of file.
+EXTENSION_TO_FOLDER = {
+    ".html": "dashboards",
+    ".json": "exports",
+    ".xml": "exports",
+}
+
 DEFAULT_ARTIFACT_KIND = "notes"
 ARTIFACT_INDEX_PATH = WORKSPACE_ROOT / "artifacts.json"
 
 
-def _normalize_folder(folder: str) -> str:
-    """
-    Normalize common LLM mistakes.
-
-    Examples:
-        workspace/dashboards -> dashboards
-        workspace\\dashboards -> dashboards
-        /workspace/dashboards -> dashboards
-        dashboards -> dashboards
-    """
-    if not folder:
-        return ""
-
-    folder = str(folder).strip()
-    folder = folder.replace("\\", "/")
-
-    while folder.startswith("/"):
-        folder = folder[1:]
-
-    if folder.startswith("workspace/"):
-        folder = folder[len("workspace/"):]
-
-    return folder
+def _folder_for(filename: str, template: Optional[str]) -> str:
+    """Choose the folder from the file type."""
+    if template:  # templates always produce .html
+        return "dashboards"
+    return EXTENSION_TO_FOLDER.get(Path(filename).suffix.lower(), "notes")
 
 
 def _ensure_workspace() -> Path:
@@ -157,8 +148,8 @@ def _resolve_filename(filename: str, template: Optional[str]) -> str:
 def _build_target_path(folder: str, filename: str) -> Path:
     """Construct and validate the final target path inside the workspace.
 
-    Resolves the final path and ensures it is contained within the workspace
-    root to prevent path traversal attacks.
+    The path must stay inside the chosen folder, not just the workspace. Otherwise
+    a name such as "../sessions/metadata.json" would reach the saved chats.
     """
     workspace_root = _ensure_workspace()
     folder_path = workspace_root / folder
@@ -167,9 +158,9 @@ def _build_target_path(folder: str, filename: str) -> Path:
     candidate = folder_path / filename
     resolved = candidate.resolve()
     try:
-        resolved.relative_to(workspace_root)
+        resolved.relative_to(folder_path.resolve())
     except Exception:
-        raise ValueError("Resolved path is outside the workspace root. Path traversal detected.")
+        raise ValueError("The filename must stay inside its folder. Path traversal detected.")
 
     writelog(f"Built target path: {resolved.as_posix()}", "info")
     return resolved
@@ -418,9 +409,8 @@ def file_io(folder: str, filename: str, content: str, *, template: Optional[str]
 async def file_io_execute(args: Dict[str, Any]) -> Dict[str, Any]:
     """Async-compatible wrapper used by the tool registry.
 
-    Expected args: {folder, filename, content, template?}
+    Expected args: {filename, content, template?}. The folder follows from the file type.
     """
-    folder = _normalize_folder(args.get("folder", ""))
     filename = args.get("filename")
     content = args.get("content", "")
     template = args.get("template")
@@ -428,8 +418,9 @@ async def file_io_execute(args: Dict[str, Any]) -> Dict[str, Any]:
     if str(template).strip().lower() in {"", "none", "null"}:
         template = None
 
-    if not folder or not filename:
-        return {"success": False, "error": "Missing required parameters 'folder' or 'filename'."}
+    if not filename:
+        return {"success": False, "error": "Missing required parameter 'filename'."}
+    folder = _folder_for(filename, template)
 
     # Register tool-created files so they are returned by GET /artifacts.
     return save_artifact(
@@ -447,7 +438,7 @@ file_io_tool = Tool(
         "If the file will contain facts (lists, places, people, dates, numbers), call get_websearch first "
         "and write the file only after you have its results. "
         "Create and save files in the AI Workbench workspace. "
-        "Folders: sessions, exports, notes, dashboards, prompts, uploads, temp. "
+        "The app chooses the folder from the file type. "
         "File types without template: .txt, .md, .html, .json. "
         "Templates (dashboard, report, notes) always produce .html output regardless of the filename extension. "
         "For any other format such as XML or CSV, save as .txt with no template."
@@ -455,10 +446,6 @@ file_io_tool = Tool(
     input_schema={
         "type": "object",
         "properties": {
-            "folder": {
-                "type": "string",
-                "description": "Allowed folder under workspace/. Do not include 'workspace/' prefix.",
-            },
             "filename": {
                 "type": "string",
                 "description": (
@@ -482,16 +469,16 @@ file_io_tool = Tool(
                 ),
             },
         },
-        "required": ["folder", "filename"],
+        "required": ["filename"],
     },
     execute=file_io_execute,
     instruction=(
         "Report the file creation result to the user. "
-        "If the call failed, check the error and retry with a corrected folder or filename."
+        "If the call failed, check the error and retry with a corrected filename."
     ),
     example=(
         'User: "Save an HTML dashboard for my tasks" '
-        '-> <call:file_io folder="dashboards" filename="tasks.html" template="dashboard" '
+        '-> <call:file_io filename="tasks.html" template="dashboard" '
         'content="<h2>Tasks</h2><ul><li>File Tool</li><li>Weather Tool</li></ul>"/>'
     ),
     format_output=lambda r: (

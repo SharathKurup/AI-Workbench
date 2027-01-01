@@ -13,6 +13,7 @@ import re
 from tool_executor import execute_calls
 from tools.registry import get_tool_schemas
 from tools.date_time import time_question_args, time_reply
+from titles import write_title
 from session_manager import SessionManager, SessionNotFoundError
 from fastapi.responses import JSONResponse, StreamingResponse
 import asyncio
@@ -276,7 +277,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
         # mean generating the whole page a second time.
         page = extract_unsaved_page(content) if app.state.is_tool and not file_saved else None
         if page:
-            saved = save_artifact(kind="export", filename=page["filename"], content=page["html"])
+            saved = save_artifact(kind="dashboard", filename=page["filename"], content=page["html"])
             if saved.get("success"):
                 writelog(f"Model wrote a page without calling file_io; saved it as {saved['filename']}", "warning")
                 content = f"{page['reply']}\n\nFile saved: `{saved['folder']}/{saved['filename']}`"
@@ -416,6 +417,9 @@ class Message(BaseModel):
 
 class DeleteSessionRequest(BaseModel):
     session_id: str
+
+class RenameSessionRequest(BaseModel):
+    title: str
 
 class ArtifactSaveRequest(BaseModel):
     kind: str | None = None
@@ -558,6 +562,31 @@ def delete_session_endpoint(req: DeleteSessionRequest):
     if not manager.delete_session(req.session_id):
         raise SessionNotFoundError(req.session_id)
     return {"success": True, "session_id": req.session_id}
+
+@app.patch("/sessions/{session_id}")
+def rename_session_endpoint(session_id: str, req: RenameSessionRequest):
+    title = " ".join(req.title.split())[:80]
+    if not title:
+        raise HTTPException(status_code=400, detail="The title cannot be empty")
+    manager.rename_session(session_id, title)
+    return {"session_id": session_id, "title": title}
+
+@app.post("/sessions/{session_id}/title")
+def write_title_endpoint(session_id: str):
+    """Replace a first-message title with a better one, if TITLE_MODEL is set.
+
+    The browser calls this after a reply, so the answer never waits for it.
+    """
+    question = manager.question_for_title(session_id) if config.TITLE_MODEL else None
+    if question is None:
+        return {"changed": False}
+    try:
+        title = write_title(question)
+    except Exception as e:
+        # A missing title is not worth an error message. The next reply tries again.
+        writelog(f"Could not write a chat title with '{config.TITLE_MODEL}': {e}", "warning")
+        return {"changed": False}
+    return {"changed": manager.set_written_title(session_id, title)}
 
 if __name__ == "__main__":
     uvicorn.run(app, host=config.BACKEND_HOST, port=config.BACKEND_PORT)

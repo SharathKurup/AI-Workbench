@@ -215,6 +215,31 @@ export default function Home() {
     }
   };
 
+  const handleRenameSession = async (id: string, title: string) => {
+    setSessions((prev) => prev.map((s) => (s.session_id === id ? { ...s, title } : s)));
+    try {
+      const res = await fetch(ENDPOINTS.session(id), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
+    } catch (error) {
+      console.error("Failed to rename session:", error);
+    }
+    await refreshSessions(); // shows the saved title, also if renaming failed
+  };
+
+  // Ask for a better title in the background. The user can already type.
+  const updateTitle = async (id: string) => {
+    try {
+      const res = await fetch(ENDPOINTS.sessionTitle(id), { method: "POST" });
+      if (res.ok && (await res.json()).changed) await refreshSessions();
+    } catch (error) {
+      console.error("Failed to update the title:", error);
+    }
+  };
+
   const requestDeleteArtifact = (artifact: Artifact | null) => {
     setArtifactDeleteError(null);
     setPendingDeleteArtifact(artifact);
@@ -373,6 +398,7 @@ export default function Home() {
         }
         if (!isCurrentReply()) return;
         updateReply({ isStreaming: false });
+        if (newSessionId) updateTitle(newSessionId);
 
         // Refresh sessions
         try {
@@ -450,6 +476,7 @@ export default function Home() {
         onNewChat={handleNewChat}
         onSessionDeleted={refreshSessions}
         onRequestDeleteSession={setPendingDeleteSessionId}
+        onRenameSession={handleRenameSession}
         onSelectArtifact={handleArtifactSelect}
         onRequestDeleteArtifact={requestDeleteArtifact}
         isBackendAvailable={isBackendAvailable}

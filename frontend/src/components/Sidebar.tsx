@@ -18,6 +18,7 @@ interface SidebarProps {
   onNewChat: () => void;
   onSessionDeleted?: () => void;
   onRequestDeleteSession?: (sessionId: string) => void;
+  onRenameSession?: (sessionId: string, title: string) => void;
   onSelectArtifact?: (artifact: Artifact) => void;
   onRequestDeleteArtifact?: (artifact: Artifact) => void;
   isBackendAvailable?: boolean;
@@ -31,11 +32,22 @@ export default function Sidebar({
   onNewChat,
   onSessionDeleted,
   onRequestDeleteSession,
+  onRenameSession,
   onSelectArtifact,
   onRequestDeleteArtifact,
   isBackendAvailable = true,
 }: SidebarProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+
+  // Enter and Escape both end in onBlur, so the title is saved in one place.
+  const finishRename = (session: Session, input: HTMLInputElement) => {
+    const title = input.value.trim();
+    setRenamingId(null);
+    if (input.dataset.cancelled || !title || title === session.title) return;
+    onRenameSession?.(session.session_id, title);
+  };
 
   const handleDelete = async (sessionId: string) => {
     if (!isBackendAvailable) return;
@@ -149,14 +161,32 @@ export default function Sidebar({
               key={session.session_id}
               className={`nav-item ${session.session_id === activeSessionId ? "active" : ""}`}
             >
-              <div
-                className="nav-icon-label"
-                onClick={() => onSelectSession(session.session_id)}
-                style={{ flex: 1, minWidth: 0 }}
-              >
-                <span>💬</span>
-                <span>{session.title || "Untitled"}</span>
-              </div>
+              {renamingId === session.session_id ? (
+                <input
+                  className="session-rename-input"
+                  defaultValue={session.title}
+                  maxLength={80}
+                  aria-label="Conversation title"
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.select()}
+                  onBlur={(e) => finishRename(session, e.currentTarget)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return; // still choosing a character
+                    if (e.key === "Escape") e.currentTarget.dataset.cancelled = "true";
+                    if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                  }}
+                />
+              ) : (
+                <div
+                  className="nav-icon-label"
+                  onClick={() => onSelectSession(session.session_id)}
+                  style={{ flex: 1, minWidth: 0 }}
+                  title={session.title}
+                >
+                  <span>💬</span>
+                  <span>{session.title || "Untitled"}</span>
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <div className="nav-meta">
                   {new Date(session.updated_at).toLocaleDateString()}
@@ -174,6 +204,16 @@ export default function Sidebar({
                   </button>
                   {openMenuId === session.session_id && (
                     <div className="session-menu">
+                      <button
+                        className="session-menu-item"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId(null);
+                          setRenamingId(session.session_id);
+                        }}
+                      >
+                        Rename
+                      </button>
                       <button
                         className="session-menu-item danger"
                         onClick={(e) => {

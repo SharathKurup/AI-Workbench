@@ -13,6 +13,8 @@ export const ENDPOINTS = {
   status: `${API_URL}/status`,
   sessions: `${API_URL}/sessions`,
   deleteSession: `${API_URL}/sessions/delete`,
+  session: (id: string) => `${API_URL}/sessions/${encodeURIComponent(id)}`,
+  sessionTitle: (id: string) => `${API_URL}/sessions/${encodeURIComponent(id)}/title`,
   history: (sessionId: string) => `${API_URL}/history?session_id=${encodeURIComponent(sessionId)}`,
   artifacts: `${API_URL}/artifacts`,
   artifact: (id: string) => `${API_URL}/artifacts/${encodeURIComponent(id)}`,

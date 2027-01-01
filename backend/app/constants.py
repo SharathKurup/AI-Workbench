@@ -31,6 +31,8 @@ class config:
     LLM_SUPPORTS_TOOLS = (os.getenv("LLM_SUPPORTS_TOOLS") or "true").lower() == "true"
     LLM_EXTRA_BODY = _json(os.getenv("LLM_EXTRA_BODY") or "{}")
     NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX") or "8192")
+    # A small Ollama model that writes chat titles. Blank keeps the first message.
+    TITLE_MODEL = (os.getenv("TITLE_MODEL") or "").strip()
     OLLAMA_THINK = os.getenv("OLLAMA_THINK", "false").lower() == "true"
 
     TOMORROW_API_KEY = os.getenv("TOMORROW_API_KEY")
