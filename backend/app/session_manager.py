@@ -140,7 +140,8 @@ class SessionManager:
         return self.fh.read_json(path)
 
     @_locked
-    def append_message(self, session_id: str, role: str, content: str, tts: str | None = None, stats: dict | None = None):
+    def append_message(self, session_id: str, role: str, content: str, tts: str | None = None, stats: dict | None = None,
+                       routes: list | None = None):
         session = self.load_session(session_id)
         # Accept optional tts-aware content; callers should provide plain display
         # strings for `content`. If a dict or non-string shows up, validate
@@ -176,6 +177,8 @@ class SessionManager:
             msg["tts"] = tts
         if stats:
             msg["stats"] = stats
+        if routes:
+            msg["routes"] = routes  # for the map; never sent to the model
         session.setdefault("messages", []).append(msg)
         session["updated_at"] = _now_iso()
         self.save_session(session)

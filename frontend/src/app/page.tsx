@@ -8,7 +8,7 @@ import DeleteConfirm from "@/components/DeleteConfirm";
 import LiveStatus from "@/components/LiveStatus";
 import StatusPanel from "@/components/StatusPanel";
 import { API_URL, ENDPOINTS } from "@/config";
-import type { Artifact, LiveReply, ReplyStats } from "@/types";
+import type { Artifact, LiveReply, ReplyStats, RouteMapData } from "@/types";
 
 interface Message {
   role: "user" | "assistant";
@@ -16,6 +16,7 @@ interface Message {
   timestamp: Date;
   isStreaming?: boolean;
   stats?: ReplyStats;
+  routes?: RouteMapData[];
 }
 
 interface Session {
@@ -32,6 +33,7 @@ export default function Home() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(null);
+  const [selectedRoute, setSelectedRoute] = useState<RouteMapData | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
   const [workflow, setWorkflow] = useState<"chat" | "research">("chat");
@@ -166,6 +168,7 @@ export default function Home() {
           timestamp: new Date(),
           isStreaming: false,
           stats: item.stats,
+          routes: item.routes,
         }));
       leaveCurrentReply();
       setMessages(msgs);
@@ -384,6 +387,9 @@ export default function Home() {
                 fullContent = event.text;
                 updateReply({ content: fullContent });
                 break;
+              case "routes":
+                updateReply({ routes: event.routes });
+                break;
               case "summary":
                 updateReply({ stats: event.stats, isStreaming: false });
                 break;
@@ -454,6 +460,12 @@ export default function Home() {
 
   const handleArtifactSelect = (artifact: Artifact) => {
     setSelectedArtifact(artifact);
+    setSelectedRoute(null);
+    restoreCanvas();
+  };
+
+  const handleShowRoute = (route: RouteMapData) => {
+    setSelectedRoute(route);
     restoreCanvas();
   };
 
@@ -564,6 +576,8 @@ export default function Home() {
                 isAI={msg.role === "assistant"}
                 timestamp={msg.timestamp}
                 stats={msg.stats}
+                routes={msg.routes}
+                onShowRoute={handleShowRoute}
                 showAvatar={idx === 0 || messages[idx - 1]?.role !== msg.role}
                 isConsecutive={idx > 0 && messages[idx - 1]?.role === msg.role}
               />
@@ -634,8 +648,9 @@ export default function Home() {
 
         <ArtifactsPanel
           artifact={selectedArtifact}
+          route={selectedRoute}
           isMinimized={isCanvasMinimized}
-          onClose={() => setSelectedArtifact(null)}
+          onClose={() => (selectedRoute ? setSelectedRoute(null) : setSelectedArtifact(null))}
           onToggleMinimize={toggleCanvas}
         />
       </div>

@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "copy-map-worker": "node scripts/copy-map-worker.mjs",
+    "predev": "npm run copy-map-worker",
     "dev": "next dev",
+    "prebuild": "npm run copy-map-worker",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -11,7 +14,9 @@
   },
   "dependencies": {
     "bootstrap": "^5.3.8",
+    "maplibre-gl": "^6.23.1",
     "next": "16.2.4",
+    "pmtiles": "^4.5.0",
     "react": "19.2.4",
     "react-bootstrap": "^2.10.10",
     "react-dom": "19.2.4",

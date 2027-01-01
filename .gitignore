@@ -42,6 +42,10 @@ yarn-error.log*
 
 # Local services
 osrm/
+maps/
+
+# Copied from node_modules when the frontend starts
+frontend/public/maplibre/
 tts-server/
 
 # Local notes and scratch files

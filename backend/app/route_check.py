@@ -1,4 +1,4 @@
-"""Notices when a reply has route details that the model made up.
+"""Notices route details that the model made up, and a scenic route nobody asked for.
 
 Asking the model not to guess is not enough: it can say "I have run the
 calculation" without calling a tool. So compare its numbers with the ones it
@@ -30,6 +30,10 @@ SHORT_YES = re.compile(
 ON_THE_ROAD = re.compile(r"\b(?:roads?|routes?|highways?|drive|driving|rid(?:e|ing)|NH\s?\d+|toll)\b", re.IGNORECASE)
 KM = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:\\text\s*\{\s*)?(?:km|kms|kilomet(?:er|re)s?)\b(?!\s*(?:/|per\b|an hour))", re.IGNORECASE)
 DIRECTIONS = re.compile(r"\b(?:step-by-step|turn-by-turn|directions)\b", re.IGNORECASE)
+SCENIC = re.compile(
+    r"\b(?:scenic|scenery|beautiful|picturesque|pretty|lovely|quiet|peaceful|fun|nature|natural|green(?:ery)?|views?"
+    r"|forests?|jungle|hills?|hilly|mountains?|ghats?|lakes?|rivers?|coast(?:al)?|sea|beach(?:es)?"
+    r"|twist(?:y|ies)|curv(?:y|es)|winding|back ?roads?|less traffic|enjoy(?:able)?)\b", re.IGNORECASE)
 LIST_ITEM = re.compile(r"^\s*(?:\d+\.|[-*])\s+\S", re.MULTILINE)
 
 
@@ -60,3 +64,11 @@ def guesses_route(messages: list, tool_results: list, reply: str) -> bool:
         return True
     known = set().union(*(_km(m["content"]) for m in messages + tool_results if m["role"] != "system" or m in tool_results))
     return any(all(abs(km - other) > 1 for other in known) for km in _km(reply))
+
+
+def asks_for_scenic(messages: list) -> bool:
+    """True if the user asked for a scenic route, now or earlier in the chat.
+
+    gemma4:e4b chose the scenic route in 3 of 4 tests in which nobody asked for it.
+    """
+    return any(m["role"] == "user" and SCENIC.search(m["content"]) for m in messages)

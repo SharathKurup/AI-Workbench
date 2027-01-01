@@ -1,7 +1,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { formatStats } from "@/format";
-import type { ReplyStats } from "@/types";
+import { describeRoute, formatStats } from "@/format";
+import type { ReplyStats, RouteMapData } from "@/types";
 
 interface ChatMessageProps {
   message: string;
@@ -10,6 +10,8 @@ interface ChatMessageProps {
   showAvatar?: boolean;
   isConsecutive?: boolean;
   stats?: ReplyStats;
+  routes?: RouteMapData[];
+  onShowRoute?: (route: RouteMapData) => void;
 }
 
 export default function ChatMessage({
@@ -19,6 +21,8 @@ export default function ChatMessage({
   showAvatar = true,
   isConsecutive = false,
   stats,
+  routes,
+  onShowRoute,
 }: ChatMessageProps) {
   // Defensive: ensure message is a string
   const safeMessage = typeof message === "string" ? message : "";
@@ -63,6 +67,15 @@ export default function ChatMessage({
           </ReactMarkdown>
         </div>
       </div>
+      {routes && routes.length > 0 && (
+        <div className="reply-routes">
+          {routes.map((route, i) => (
+            <button key={i} className="canvas-control-btn" onClick={() => onShowRoute?.(route)}>
+              {routes.length === 1 ? "Show map" : `Show map: ${describeRoute(route)}`}
+            </button>
+          ))}
+        </div>
+      )}
       {stats && <div className="reply-stats">{formatStats(stats)}</div>}
     </div>
   );

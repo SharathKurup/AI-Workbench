@@ -113,12 +113,73 @@ OSRM_BASE_URL=http://127.0.0.1:5000
 
 Times are estimates. OSRM assumes empty roads, so the app limits the average speed to 55 km/h for a motorcycle and 65 km/h for a car. Set `BIKE_SPEED_KMH` or `CAR_SPEED_KMH` to match your own travel, without breaks.
 
+## 8. Motorcycle and scenic routes (optional)
+
+The car rules know nothing about motorcycles. This step makes two more sets of data from the same map, with the rules in [`routing/`](../routing):
+
+- **Fastest:** never uses a road that is closed to motorcycles on the map, and uses usual riding speeds.
+- **Scenic:** also prefers quieter roads near forest, water and hills, and roads with many bends. OSRM knows nothing about the surroundings of a road, so `mark_scenic.py` first works them out from the map and marks each main road from 0 to 3.
+
+Change the speeds or preferences in `routing/motorcycle_rules.lua` **before** you start, because every change means preparing the data again. Try a small map first.
+
+Close other programs, then run this from the root of the repository with the backend's virtual environment active:
+
+```bash
+python routing/prepare.py osrm/data/map.osm.pbf --memory 21g
+```
+
+`--memory` is the most memory a step may use. The rest goes to swap, so that other programs keep running. If the script stops, run the same command again: finished steps are kept, and a step that is still running in Docker is picked up. Do not stop the containers named `ai-workbench-preparing-...`.
+
+Measured on the same laptop (January 2027):
+
+| Map | Time for both | Peak memory | Disk space |
+|---|---|---|---|
+| Western Zone of India (0.2 GB) | 26 min | 4 GB | 5.5 GB |
+| All of India (1.7 GB) | 3 h 30 min | 26 GB without a limit | 42 GB |
+
+Add both servers to `osrm/docker-compose.yml`, below the first one. The folder is named after your map file:
+
+```yaml
+  osrm-bike:
+    image: osrm/osrm-backend
+    container_name: osrm-bike
+    command: osrm-routed --algorithm mld --mmap /data/map.osrm
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - ./data/map-motorcycle/motorcycle:/data:ro
+    restart: unless-stopped
+
+  osrm-scenic:
+    image: osrm/osrm-backend
+    container_name: osrm-scenic
+    command: osrm-routed --algorithm mld --mmap /data/map.osrm
+    ports:
+      - "127.0.0.1:5002:5000"
+    volumes:
+      - ./data/map-motorcycle/motorcycle_scenic:/data:ro
+    restart: unless-stopped
+```
+
+Run `docker compose up -d` in the `osrm` folder, add these to `backend/.env` and restart the backend:
+
+```dotenv
+OSRM_BIKE_URL=http://127.0.0.1:5001
+OSRM_SCENIC_URL=http://127.0.0.1:5002
+```
+
+Then ask for "a scenic motorbike ride from Pune to Mumbai".
+
+To also see routes on a map, continue with [Setting up the route map](map-view.md).
+
 ## Good to know
 
 - **Mistakes in the map affect the tool.** Anyone can edit OpenStreetMap, so a place may be missing or misspelled. Towns, villages, city areas and railway stations are included so far, not landmarks.
 - **Directions are a summary.** They list the main roads in order and leave out small turns. Use a navigation app on the way.
 - **Keep `map.osm.pbf`.** The prepared files hold only roads. Petrol pumps, restaurants and hotels are in the original file.
-- **Roads are chosen by car rules.** OSRM has no motorcycle profile, so the app avoids motorways for motorcycles and adjusts the time.
+- **Without step 8, motorcycles use the car rules.** The app then avoids motorways for them, but not other roads where they are banned.
+- **Tolls are not avoided for motorcycles**, because they pay none on national highways in India.
+- **Scenic is an estimate.** It depends on what people have added to OpenStreetMap, and it does not know about height, views or road works.
 - **To update the map**, download it again and repeat steps 2, 3 and 6, with the server stopped.
 
 ## If something goes wrong

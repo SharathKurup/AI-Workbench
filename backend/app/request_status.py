@@ -39,6 +39,7 @@ class RequestStatus:
         self._finished = None
         self._steps = []  # [label, start time]
         self._tools = []
+        self.routes = []  # for the map
         self._model = None
         self._tokens = 0  # exact, from finished model calls
         # Only calls with a known writing time count towards the speed.
@@ -63,6 +64,9 @@ class RequestStatus:
             self.step(TOOL_LABELS.get(names[0], f"Using {names[0]}"))
         else:
             self.step(f"Using {len(names)} tools")
+
+    def route_ready(self, route: dict):
+        self.routes.append(route)
 
     def model_started(self, model: str, label: str):
         self._model = model

@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ENDPOINTS } from "@/config";
-import type { Artifact } from "@/types";
+import type { Artifact, RouteMapData } from "@/types";
+
+// The map library is large and works only in the browser, so load it on first use.
+const RouteMap = dynamic(() => import("@/components/RouteMap"), {
+  ssr: false,
+  loading: () => <div className="artifact-message">Loading the map...</div>,
+});
 
 interface ArtifactsPanelProps {
   artifact: Artifact | null;
+  route: RouteMapData | null; // shown instead of the artifact
   isMinimized: boolean;
   onClose: () => void;
   onToggleMinimize: (minimize: boolean) => void;
@@ -46,7 +54,7 @@ function ArtifactContent({ filename, content }: { filename: string; content: str
   return <pre className="artifact-text">{content}</pre>;
 }
 
-export default function ArtifactsPanel({ artifact, isMinimized, onClose, onToggleMinimize }: ArtifactsPanelProps) {
+export default function ArtifactsPanel({ artifact, route, isMinimized, onClose, onToggleMinimize }: ArtifactsPanelProps) {
   const [loaded, setLoaded] = useState<LoadedArtifact | null>(null);
 
   const id = artifact?.id;
@@ -80,7 +88,11 @@ export default function ArtifactsPanel({ artifact, isMinimized, onClose, onToggl
 
   const current = loaded?.key === key ? loaded : null;
 
+  const routeName = route && `${route.stops[0].name} to ${route.stops.at(-1)?.name}`;
+  const title = routeName ?? (artifact ? filename : null);
+
   const renderBody = () => {
+    if (route) return <RouteMap route={route} />;
     if (!artifact) {
       return (
         <div className="artifact-message">
@@ -101,12 +113,12 @@ export default function ArtifactsPanel({ artifact, isMinimized, onClose, onToggl
     <section className={`artifacts-canvas ${isMinimized ? "minimized" : ""}`}>
       <header className="canvas-header">
         <div className="canvas-title-group">
-          <h3 title={artifact ? filename : undefined}>{artifact ? filename : "Artifacts"}</h3>
-          <span className="canvas-tag">Preview</span>
+          <h3 title={title ?? undefined}>{title ?? "Artifacts"}</h3>
+          <span className="canvas-tag">{route ? "Map" : "Preview"}</span>
         </div>
         <div className="canvas-actions">
-          {artifact && (
-            <button className="canvas-control-btn" onClick={onClose} aria-label={`Close ${filename}`}>
+          {title && (
+            <button className="canvas-control-btn" onClick={onClose} aria-label={`Close ${title}`}>
               Close
             </button>
           )}

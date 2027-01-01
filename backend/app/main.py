@@ -15,7 +15,8 @@ from tools.registry import get_tool_schemas, TOOL_REGISTRY
 from tools.date_time import time_question_args, time_reply
 from titles import write_title
 from spoken import write_spoken
-from route_check import guesses_route, ROUTE_CORRECTION, ROUTE_WARNING
+from map_files import router as map_router
+from route_check import asks_for_scenic, guesses_route, ROUTE_CORRECTION, ROUTE_WARNING
 from session_manager import SessionManager, SessionNotFoundError
 from fastapi.responses import JSONResponse, StreamingResponse
 import asyncio
@@ -59,6 +60,8 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Session-Id"]
 )
+
+app.include_router(map_router)
 
 MODEL_NAME = config.MODEL_NAME
 provider = get_provider()
@@ -165,7 +168,8 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
     def save_reply(text, tts=None):
         messages_list.append({"role": "assistant", "content": text})
         if session_id:
-            manager.append_message(session_id, "assistant", text, tts=tts, stats=progress.stats())
+            manager.append_message(session_id, "assistant", text, tts=tts, stats=progress.stats(),
+                                   routes=progress.routes)
 
     # persist user message first
     messages_list.append({"role": "user", "content": user_input})
@@ -226,6 +230,10 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
         # If there are tool calls, append the raw assistant content as an
         # intermediate message and loop to execute tools.
         if calls:
+            for call in calls:
+                if call.name == "get_route" and call.arguments.get("scenic") and not asks_for_scenic(messages_list):
+                    writelog("The model chose a scenic route that the user did not ask for; using the normal one", "info")
+                    call.arguments.pop("scenic")
             assistant_message = {"role": "assistant", "content": content}
             if app.state.is_tool:
                 # Show the model its own calls. Without them it cannot tell what
@@ -243,9 +251,10 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
                 for r in results
             )
 
-            route_found = route_found or any(
-                r["tool"] == "get_route" and isinstance(r["raw"], dict) for r in results
-            )
+            for result in results:
+                if result["tool"] == "get_route" and isinstance(result["raw"], dict):
+                    route_found = True
+                    progress.route_ready(result["raw"]["map"])
 
             search_tool_results = [r for r in results if r.get("tool") == "get_websearch"]
             if search_tool_results:
@@ -384,6 +393,8 @@ async def stream_events(task: asyncio.Future, queue: asyncio.Queue, progress: Re
     await asyncio.sleep(0)  # let the events above reach the queue
     while not queue.empty():
         yield sse(queue.get_nowait())
+    if progress.routes:
+        yield sse({"type": "routes", "routes": progress.routes})
     yield sse({"type": "summary", "stats": progress.stats()})
 
     audio_b64 = None

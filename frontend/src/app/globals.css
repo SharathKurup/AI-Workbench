@@ -813,6 +813,73 @@ div.artifact-text {
   font-weight: 500;
 }
 
+.reply-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.route-map {
+  flex: 1;
+  min-height: 200px;
+  background-color: #151a26;
+}
+/* The map moves its markers on every frame, so they must not be animated. */
+.route-map * {
+  transition: none;
+}
+.route-map-problem {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.route-stop {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--bg-main);
+  border-radius: 50%;
+  background-color: var(--text-primary);
+}
+.route-stop.start {
+  background-color: #22c55e;
+}
+.route-stop.end {
+  background-color: #f43f5e;
+}
+.route-stop span {
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 7px;
+  border-radius: 8px;
+  background-color: rgba(7, 9, 14, 0.85);
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.route-stop.name-left span {
+  left: auto;
+  right: 16px;
+}
+.route-map .maplibregl-ctrl-group,
+.route-map .maplibregl-ctrl-attrib.maplibregl-compact,
+.route-map .maplibregl-ctrl-scale {
+  background-color: rgba(21, 25, 36, 0.9);
+  border-color: var(--text-secondary);
+  color: var(--text-secondary);
+}
+.route-map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--border-subtle);
+}
+.route-map .maplibregl-ctrl-icon,
+.route-map .maplibregl-ctrl-attrib-button {
+  filter: invert(0.8);
+}
+.route-map .maplibregl-ctrl-attrib a {
+  color: var(--text-secondary);
+}
+
 .restore-canvas-trigger {
   position: fixed;
   right: 24px;

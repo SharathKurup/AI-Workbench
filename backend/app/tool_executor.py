@@ -4,6 +4,7 @@ import json
 from log_config import writelog
 from tools.registry import TOOL_REGISTRY
 
+LOG_CHARS = 3000  # a route holds hundreds of map points
 
 def _comparable(value):
     """Ignore upper/lower case and extra spaces, so "Pune" and " pune" are the same."""
@@ -71,7 +72,7 @@ def execute_calls(calls, user_input="", seen_calls=None):
             result = handle_tool_call(tag_name, attrs)
             if not _failed(result):  # a failed call may be tried again
                 seen_calls.add(seen_key)
-            writelog(f"Tool '{tag_name}' executed successfully: {result}", "info")
+            writelog(f"Tool '{tag_name}' executed successfully: {str(result)[:LOG_CHARS]}", "info")
         except Exception as e:
             result = f"Error executing {tag_name}: {str(e)}"
             writelog(f"Tool error: {result}", "error")

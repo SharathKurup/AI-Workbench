@@ -37,8 +37,14 @@ class config:
 
     # The route tool. Without an address, the model is not told about it.
     OSRM_BASE_URL = (os.getenv("OSRM_BASE_URL") or "").strip().rstrip("/")
+    # Servers with motorcycle rules (see routing/). Without them, motorcycles use the car rules.
+    OSRM_BIKE_URL = (os.getenv("OSRM_BIKE_URL") or "").strip().rstrip("/")
+    OSRM_SCENIC_URL = (os.getenv("OSRM_SCENIC_URL") or "").strip().rstrip("/")
     BIKE_SPEED_KMH = float(os.getenv("BIKE_SPEED_KMH") or "55")
     CAR_SPEED_KMH = float(os.getenv("CAR_SPEED_KMH") or "65")
+
+    # The background of the route map. Without the file, only the route line is shown.
+    MAP_FILE = os.getenv("MAP_FILE") or "../maps/data/india.pmtiles"
 
     TOMORROW_API_KEY = os.getenv("TOMORROW_API_KEY")
     TOMORROW_BASE_URL = os.getenv("TOMORROW_BASE_URL")

@@ -10,6 +10,7 @@ It is also a learning project. The chat loop, tool calling and streaming are wri
 - **Tools** for weather, news, web search, time, places and saving files. The model decides when to use them.
 - **Saved files** such as HTML pages and notes, with a safe preview beside the chat.
 - **Live status:** the current step, time taken, tokens and speed, for each answer and in a status panel.
+- **Route map** that works offline, with the route drawn on it.
 - **Spoken answers**, which you can switch off.
 - **Your choice of model:** local by default, with other services set up in one file.
 
@@ -115,6 +116,9 @@ SEARXNG_BASE_URL=
 
 # Routes (optional)
 # OSRM_BASE_URL=http://127.0.0.1:5000
+# OSRM_BIKE_URL=http://127.0.0.1:5001
+# OSRM_SCENIC_URL=http://127.0.0.1:5002
+# MAP_FILE=../maps/data/india.pmtiles
 # BIKE_SPEED_KMH=
 # CAR_SPEED_KMH=
 
@@ -151,6 +155,9 @@ IS_TTS_FORMATTING=
 | `LLM_SUPPORTS_TOOLS` | No | `false` if the model cannot call tools (default `true`) |
 | `LLM_EXTRA_BODY` | No | Extra request fields for the service, as a JSON object on one line |
 | `OSRM_BASE_URL` | No | Address of your OSRM route server. Turns on the route tool |
+| `OSRM_BIKE_URL` | No | Address of a route server with motorcycle rules. Without it, motorcycles use the car rules and avoid motorways |
+| `OSRM_SCENIC_URL` | No | Address of a route server that prefers scenic roads for motorcycles |
+| `MAP_FILE` | No | Map file for the route map, relative to `backend/` (default `../maps/data/india.pmtiles`) |
 | `BIKE_SPEED_KMH` | No | Highest average speed for motorcycle times (default `55`) |
 | `CAR_SPEED_KMH` | No | Highest average speed for car times (default `65`) |
 | `BACKEND_HOST` | No | Address the backend listens on (default `127.0.0.1`, this computer only) |
@@ -272,7 +279,11 @@ Restart the backend after any change to `.env`.
 
 ### Route data (OSRM)
 
-Gives road distances, travel times and routes for a motorcycle or car, without the internet or an API key. It needs a map that you download and prepare once. Follow [Setting up route data](docs/route-data.md).
+Gives road distances, travel times and routes for a motorcycle or car, without the internet or an API key. It needs a map that you download and prepare once. Follow [Setting up route data](docs/route-data.md). An optional step adds proper motorcycle routes and scenic routes.
+
+### Route map
+
+Shows the route on a map beside the chat, also without the internet. You create the map file once with Docker. Follow [Setting up the route map](docs/map-view.md).
 
 ## Available tools
 
@@ -283,7 +294,7 @@ Gives road distances, travel times and routes for a motorcycle or car, without t
 | `get_weather` | Weather forecast for a city | Tomorrow.io |
 | `get_news` | Latest headlines on a topic | NewsAPI, then SearXNG news if it finds nothing |
 | `get_websearch` | Searches the web and reads the top results | SearXNG |
-| `get_route` | Road distance, time and main roads between places, with directions if you ask | OSRM and a place list. Hidden until `OSRM_BASE_URL` is set |
+| `get_route` | Road distance, time and main roads between places, with directions if you ask, and scenic routes for motorcycles | OSRM and a place list. Hidden until `OSRM_BASE_URL` is set |
 | `file_io` | Saves notes, dashboards and exports | - |
 
 The **Research** workflow in the interface is a placeholder and does not perform research yet.
@@ -333,6 +344,7 @@ The chat loop runs in its own thread and reports each step to a `RequestStatus` 
 | `tokens` | How much the model has written so far |
 | `text` | The next piece of the answer |
 | `replace` | New text for the whole answer, after a check changed it |
+| `routes` | Routes to show on the map |
 | `summary` | Time, tokens, speed and tools used |
 | `error` | The request failed |
 | `done` | Finished, with the audio if there is any |
@@ -407,6 +419,8 @@ A service with the OpenAI format needs only settings in `.env`. For another form
 | GET | `/artifacts/{artifact_id}` | Read one saved file with its content |
 | DELETE | `/artifacts/{artifact_id}` | Delete one saved file |
 | POST | `/artifacts/save` | Save a file |
+| GET | `/map/tiles` | The map file, sent in small parts |
+| GET | `/map/fonts/{font}/{characters}.pbf` | Letters for the map |
 | POST | `/tts` | Convert text to speech |
 
 ## Project structure
@@ -425,6 +439,7 @@ AI-Workbench/
 │   │   ├── session_manager.py  # Saves chat sessions
 │   │   ├── places.py           # Finds places by name, offline
 │   │   ├── import_places.py    # Creates the place list from a map
+│   │   ├── map_files.py        # Sends the map to the browser
 │   │   ├── titles.py           # Writes short chat titles
 │   │   ├── spoken.py           # Gets a short spoken version of an answer
 │   │   ├── tts.py              # Text-to-speech
@@ -433,9 +448,11 @@ AI-Workbench/
 │   ├── requirements.txt
 │   ├── .env                    # You create this
 │   └── workspace/              # Created at runtime: sessions and saved files
+├── routing/                    # Motorcycle rules for the route server, and the script that uses them
 └── frontend/
     ├── src/app/                # Main page, layout and styles
-    ├── src/components/         # Sidebar, file preview and status panel
+    ├── src/components/         # Sidebar, file preview, route map and status panel
+    ├── src/mapStyle.ts         # Colors of the map
     ├── src/config.ts           # Backend address and endpoint paths
     └── package.json
 ```

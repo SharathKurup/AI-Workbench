@@ -3,6 +3,7 @@
 Places come from a local list (places.py) and routes from your own OSRM server.
 All numbers are worked out here, because small models make mistakes with sums.
 """
+import math
 import re
 
 import requests
@@ -33,19 +34,19 @@ def _stops(value) -> list[str]:
     return [str(item).strip() for item in items if str(item).strip().lower() not in ("", "none", "null")]
 
 
-def _ask_osrm(points: list[dict], exclude: str | None) -> dict:
+def _ask_osrm(server: str, points: list[dict], exclude: str | None) -> dict:
     coordinates = ";".join(f"{p['lon']:.5f},{p['lat']:.5f}" for p in points)  # longitude first
     params = {"overview": "full", "geometries": "geojson", "steps": "true", "alternatives": "3"}
     if exclude:
         params["exclude"] = exclude
     try:
         response = requests.get(
-            f"{config.OSRM_BASE_URL}/route/v1/driving/{coordinates}", params=params, timeout=(5, 60))
+            f"{server}/route/v1/driving/{coordinates}", params=params, timeout=(5, 60))
         data = response.json()
     except (requests.RequestException, ValueError) as e:
         writelog(f"OSRM request failed: {e}", "error")
         raise ValueError("The route server did not answer. Tell the user to start it with "
-                         "'docker compose up -d' in the osrm folder, and to check OSRM_BASE_URL.")
+                         "'docker compose up -d' in the osrm folder, and to check the OSRM addresses in .env.")
     if data.get("code") == "NoRoute":
         raise ValueError("There is no road route between these places on the map.")
     if data.get("code") != "Ok":
@@ -116,7 +117,7 @@ def _directions(legs: list[dict]) -> list[list[dict]]:
 
 
 def _class_km(legs: list[dict], name: str) -> float:
-    """Return how far the route runs on roads marked "motorway" or "toll"."""
+    """Return how far the route runs on roads marked "motorway", "toll" or "scenic"."""
     meters = 0
     for step in (step for leg in legs for step in leg["steps"]):
         crossings = step["intersections"]
@@ -136,6 +137,32 @@ def _thin(line: list, every_km: float = 2) -> list[tuple]:
     return points + [(line[-1][1], line[-1][0])]
 
 
+def _simplify(line: list, tolerance_m: float = 10) -> list[list[float]]:
+    """Drop points that hardly change the shape (the Douglas-Peucker method).
+
+    A route has thousands of points, and it is saved with the answer.
+    """
+    east = 111_320 * math.cos(math.radians(line[0][1]))  # meters per degree, which is close enough here
+    points = [(lon * east, lat * 110_540) for lon, lat in line]
+    keep, parts = {0, len(line) - 1}, [(0, len(line) - 1)]
+    while parts:
+        first, last = parts.pop()
+        (x1, y1), (x2, y2) = points[first], points[last]
+        dx, dy = x2 - x1, y2 - y1
+        length2 = dx * dx + dy * dy
+        furthest, index = tolerance_m, None
+        for i in range(first + 1, last):
+            x, y = points[i][0] - x1, points[i][1] - y1
+            along = min(1, max(0, (x * dx + y * dy) / length2)) if length2 else 0
+            away = math.hypot(x - along * dx, y - along * dy)
+            if away > furthest:
+                furthest, index = away, i
+        if index is not None:
+            keep.add(index)
+            parts += [(first, index), (index, last)]
+    return [[round(line[i][0], 5), round(line[i][1], 5)] for i in sorted(keep)]
+
+
 def _option(route: dict, places: list[dict], vehicle: str) -> dict:
     """Describe one of the routes OSRM suggests."""
     legs = []
@@ -153,10 +180,25 @@ def _option(route: dict, places: list[dict], vehicle: str) -> dict:
         "towns": [town["name"] for town in towns if town["name"] not in ends],
         "motorway_km": _class_km(route["legs"], "motorway"),
         "toll_km": _class_km(route["legs"], "toll"),
+        "scenic_km": _class_km(route["legs"], "scenic"),
     }
 
 
-def get_route(origin: str, destination: str, via=None, vehicle="car", avoid="none", directions=False) -> dict:
+def _choose_server(vehicle: str, avoid: str, scenic: bool) -> tuple[str, str | None]:
+    """Return the route server to ask, and the kind of road it must leave out."""
+    if vehicle == "motorcycle":
+        # These servers already leave out every road where motorcycles are banned.
+        server = config.OSRM_SCENIC_URL if scenic else config.OSRM_BIKE_URL
+        if server:
+            return server, None
+        # The car rules can leave out motorways or tolls, not both. Motorcycles may not use
+        # most motorways and pay no toll on national highways, so motorways matter more.
+        return config.OSRM_BASE_URL, "motorway"
+    return config.OSRM_BASE_URL, "toll" if "toll" in avoid else "motorway" if "motorway" in avoid else None
+
+
+def get_route(origin: str, destination: str, via=None, vehicle="car", avoid="none", directions=False,
+              scenic=False) -> dict:
     vehicle = "motorcycle" if re.search(r"motor|bike|two.?wheeler|scooter", str(vehicle).lower()) else "car"
     avoid = str(avoid or "none").strip().lower()
     names = [str(origin or "").strip(), *_stops(via), str(destination or "").strip()]
@@ -172,22 +214,36 @@ def get_route(origin: str, destination: str, via=None, vehicle="car", avoid="non
     if problems:  # report all of them, so the user is asked only once
         raise ValueError(" ".join(dict.fromkeys(problems)))
 
-    # Motorcycles are banned on some expressways. OSRM accepts one of these at a time.
-    exclude = "toll" if "toll" in avoid else "motorway" if "motorway" in avoid or vehicle == "motorcycle" else None
-    data = _ask_osrm(places, exclude)
-    # OSRM prefers fast roads, and may choose a longer way that saves time only at
-    # its own speeds. Compare its suggestions at the average speed used here.
-    options = sorted(((_option(route, places, vehicle), route) for route in data["routes"]), key=lambda o: o[0]["hours"])
+    server, exclude = _choose_server(vehicle, avoid, scenic)
+    is_scenic = bool(scenic and server == config.OSRM_SCENIC_URL)
+    data_used = "scenic motorcycle" if is_scenic else "motorcycle" if server == config.OSRM_BIKE_URL else "car"
+    writelog(f"Route server: {data_used} data at {server} (vehicle={vehicle}, scenic={bool(scenic)}, "
+             f"left out: {exclude or 'nothing extra'})")
+    data = _ask_osrm(server, places, exclude)
+    options = [(_option(route, places, vehicle), route) for route in data["routes"]]
+    if not is_scenic:
+        # OSRM may choose a longer way that saves time only at its own speeds. Compare its
+        # suggestions at the average speed used here. A scenic route is not about time.
+        options.sort(key=lambda option: option[0]["hours"])
     best, best_route = options[0]
 
     notes = []
     motorway, toll = best["motorway_km"], best["toll_km"]
+    avoided = "Motorways" if vehicle == "motorcycle" or exclude == "motorway" else "Toll roads" if exclude else None
+    if is_scenic:
+        notes.append(f"This is the scenic route. About {best['scenic_km']:.0f} km is near forest, water or hills, or has many bends.")
+    elif scenic:
+        notes.append("Scenic routes are not set up for this vehicle, so this is the normal route.")
     if motorway >= 1 and vehicle == "motorcycle":
-        notes.append(f"About {motorway:.0f} km is on motorways, where motorcycles may not be allowed.")
-    elif exclude == "motorway":
+        notes.append(f"About {motorway:.0f} km is on motorways where the map says motorcycles are allowed.")
+    elif avoided == "Motorways":
         notes.append("Motorways are avoided.")
     if exclude == "toll":
         notes.append("Roads marked as toll roads on the map are avoided. Some may not be marked.")
+    elif vehicle == "motorcycle" and (toll >= 1 or "toll" in avoid):
+        asked = "The user asked to avoid tolls, but this route does not. Say so and give the reason: " if "toll" in avoid else ""
+        notes.append(f"{asked}Toll roads are not avoided, because motorcycles pay no toll on national highways "
+                     "in India. Some private toll roads do charge.")
     elif toll >= 1:
         notes.append(f"At least {toll:.0f} km is on roads marked as toll roads.")
     for place, point in zip(places, data["waypoints"]):
@@ -202,6 +258,17 @@ def get_route(origin: str, destination: str, via=None, vehicle="car", avoid="non
         "directions": _directions(best_route["legs"]) if directions else None,
         "others": [option for option, _ in options[1:]],
         "notes": notes,
+        # For the map in the browser. format_route leaves it out, so the model never sees it.
+        "map": {
+            "stops": [{"name": place["name"], "lat": place["lat"], "lon": place["lon"]} for place in places],
+            "line": _simplify(best_route["geometry"]["coordinates"]),
+            "distance": _distance_text(best["km"]),
+            "time": duration_text(best["hours"]),
+            "vehicle": vehicle,
+            "roads": best["roads"],
+            "style": "Scenic" if is_scenic else None,
+            "avoided": avoided,
+        },
     }
 
 
@@ -246,7 +313,8 @@ def format_route(result) -> str:
 async def route_execute(args):
     return get_route(args.get("origin"), args.get("destination"), args.get("via"),
                      args.get("vehicle") or "car", args.get("avoid"),
-                     str(args.get("directions")).strip().lower() == "true")
+                     str(args.get("directions")).strip().lower() == "true",
+                     str(args.get("scenic")).strip().lower() == "true")
 
 
 route_tool = Tool(
@@ -283,6 +351,10 @@ route_tool = Tool(
                 "type": "string",
                 "enum": ["none", "motorways", "tolls"],
                 "description": "What the user wants to avoid. Motorcycles avoid motorways without asking.",
+            },
+            "scenic": {
+                "type": "boolean",
+                "description": "true only if the user asks for a scenic, beautiful, quiet or fun route.",
             },
             "directions": {
                 "type": "boolean",

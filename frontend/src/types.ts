@@ -43,3 +43,15 @@ export interface LiveReply {
   startedAt: number;
   tokens: number;
 }
+
+/** A route to draw on the map. The backend's route tool makes it, not the model. */
+export interface RouteMapData {
+  stops: { name: string; lat: number; lon: number }[]; // start, places on the way, destination
+  line: [number, number][]; // longitude first
+  distance: string;
+  time: string;
+  vehicle: string;
+  roads: string[];
+  style?: string | null; // "Scenic", or nothing for the normal route
+  avoided?: string | null; // both are missing in older chats
+}

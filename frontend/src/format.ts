@@ -1,4 +1,4 @@
-import type { ReplyStats } from "@/types";
+import type { ReplyStats, RouteMapData } from "@/types";
 
 export function formatDuration(seconds: number): string {
   const total = Math.round(seconds);
@@ -19,4 +19,11 @@ export function formatStats(stats: ReplyStats): string {
   const tools = stats.tools.length;
   if (tools > 0) parts.push(`${tools} tool${tools === 1 ? "" : "s"} used`);
   return parts.join(" · ");
+}
+
+/** For example "Dapodi to Kalyan via Panvel, 147 km". */
+export function describeRoute(route: RouteMapData): string {
+  const names = route.stops.map((stop) => stop.name);
+  const via = names.slice(1, -1).join(", ");
+  return `${names[0]} to ${names.at(-1)}${via ? ` via ${via}` : ""}, ${route.distance}${route.style ? `, ${route.style.toLowerCase()}` : ""}`;
 }
