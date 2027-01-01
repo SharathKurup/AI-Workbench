@@ -397,6 +397,9 @@ async def file_io_execute(args: Dict[str, Any]) -> Dict[str, Any]:
     filename = args.get("filename")
     content = args.get("content", "")
     template = args.get("template")
+    # Models sometimes send the word "null" instead of leaving the value out.
+    if str(template).strip().lower() in {"", "none", "null"}:
+        template = None
 
     if not folder or not filename:
         return {"success": False, "error": "Missing required parameters 'folder' or 'filename'."}
@@ -414,6 +417,8 @@ async def file_io_execute(args: Dict[str, Any]) -> Dict[str, Any]:
 file_io_tool = Tool(
     name="file_io",
     description=(
+        "If the file will contain facts (lists, places, people, dates, numbers), call get_websearch first "
+        "and write the file only after you have its results. "
         "Create and save files in the AI Workbench workspace. "
         "Folders: sessions, exports, notes, dashboards, prompts, uploads, temp. "
         "File types without template: .txt, .md, .html, .json. "

@@ -69,7 +69,7 @@ def get_websearch(query: str) -> str:
 
         if response.status_code == 200:
             writelog(f"Web search completed for query: {query}", "info")
-            response = process_websearch(response.json())
+            response = process_websearch(response.json(), query)
             return response
         else:
             writelog(f"Failed to fetch web search results. Status code: {response.status_code}", "error")
@@ -97,7 +97,7 @@ def get_websearch(query: str) -> str:
     #     writelog(f"Web search failed: {e}", "error")
     #     return f"Search error: {str(e)}"
 
-def process_websearch(response):
+def process_websearch(response, query):
     results = list(response.get("results", []))
 
     # SearXNG can return a Wikipedia answer in `infoboxes` without adding a
@@ -125,14 +125,15 @@ def process_websearch(response):
             }
         )
 
-    if not results:
-        return "No results found."
-
-    # Filter and rank
-    filtered = web_search_helper.filter_and_rank(results)
+    relevant = web_search_helper.keep_relevant(query, results)
+    filtered = web_search_helper.filter_and_rank(relevant)
     if not filtered:
-        writelog("All results filtered out, falling back to raw top 3", "warning")
-        filtered = results[:3]
+        writelog("No usable web results, trying news search", "warning")
+        news = web_search_helper.search_news(query)
+        filtered = web_search_helper.filter_and_rank(news) or relevant[:3] or news[:3]
+    if not filtered:
+        # Say so instead of passing unrelated pages to the model.
+        return "No results found that match this search."
 
     selected = web_search_helper.select_sources(filtered, top_n=3)
     writelog(f"Selected {len(selected)} sources to scrape", "info")

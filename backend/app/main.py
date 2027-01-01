@@ -8,13 +8,14 @@ from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability
 from prompts.prompt import getPrompts
-from parser import parse_calls, has_text_tool_call, extract_unsaved_page
+from parser import parse_calls, has_text_tool_call, extract_unsaved_page, claims_unsaved_file
 from response_parser import parse_model_response
 import re
 from tool_executor import execute_calls
 from tools.registry import get_ollama_tools
-from session_manager import SessionManager
-from fastapi.responses import StreamingResponse
+from tools.date_time import time_question_args, time_reply
+from session_manager import SessionManager, SessionNotFoundError
+from fastapi.responses import JSONResponse, StreamingResponse
 import asyncio
 import json
 from tts import speak_raw, extract_tts,speak
@@ -169,6 +170,11 @@ TEXT_CALL_CORRECTION = (
     "Make the call again using the tool-calling interface. Do not write the call in your reply."
 )
 
+UNSAVED_FILE_CORRECTION = (
+    "You said the file was saved, but you did not call file_io, so no file exists. "
+    "Call file_io now with the full content."
+)
+
 TEXT_CALL_FALLBACK = (
     "I tried to use a tool, but the call was not made correctly, so nothing was executed or saved. "
     "Please try again."
@@ -180,6 +186,18 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
     messages_list.append({"role": "user", "content": user_input})
     if session_id:
         manager.append_message(session_id, "user", user_input)
+
+    # The tool already has the exact answer to a plain time question, so reply
+    # without the model.
+    time_args = time_question_args(user_input)
+    if time_args is not None:
+        call = {"function": {"name": "get_datetime", "arguments": time_args}}
+        results, _ = execute_calls([call], user_input, native=True)
+        display, spoken = time_reply(user_input, time_args, results[0]["raw"])
+        messages_list.append({"role": "assistant", "content": display})
+        if session_id:
+            manager.append_message(session_id, "assistant", display, tts=spoken)
+        return f"<tts>{spoken}</tts>\n\n{display}" if config.IS_TTS_FORMATTING else display
 
     max_iterations = 5
     iteration = 0
@@ -258,8 +276,8 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                     writelog(f"Web search returned empty/failure results; retry count={search_retry_count}", "warning")
                     if search_retry_count >= 2:
                         fallback = (
-                            "I could not find reliable live web results for this request, so I cannot build a fact-based dashboard from fresh sources. "
-                            "If you want, I can still create a polished Maharashtra district dashboard using the standard district list and highlighted tourist destinations."
+                            "I searched the web twice but found nothing that matches your request. "
+                            "Try different words, or ask me to answer from what I already know, which may be out of date."
                         )
                         messages_list.append({"role": "assistant", "content": fallback})
                         if session_id:
@@ -289,20 +307,26 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                 content = f"{page['reply']}\n\nFile saved: `{saved['folder']}/{saved['filename']}`"
                 file_saved = True
 
-        # Native mode only: the model sometimes writes a call as text instead of
-        # making it, then claims it worked. Ask it to make a real call. These
+        # Native mode only: the model sometimes writes a call as text, or says it
+        # saved a file without calling file_io. Ask it to make a real call. These
         # messages are not saved to the session.
-        if app.state.is_tool and has_text_tool_call(content):
+        correction = None
+        if app.state.is_tool:
+            if has_text_tool_call(content):
+                correction = TEXT_CALL_CORRECTION
+            elif not file_saved and claims_unsaved_file(user_input, content):
+                correction = UNSAVED_FILE_CORRECTION
+        if correction:
             if text_call_retries >= MAX_TEXT_CALL_RETRIES:
-                writelog("Model kept writing tool calls as text; giving up", "warning")
+                writelog("Model kept claiming tool calls it did not make; giving up", "warning")
                 messages_list.append({"role": "assistant", "content": TEXT_CALL_FALLBACK})
                 if session_id:
                     manager.append_message(session_id, "assistant", TEXT_CALL_FALLBACK)
                 return TEXT_CALL_FALLBACK
             text_call_retries += 1
-            writelog(f"Tool call written as text; asking for a real call ({text_call_retries}/{MAX_TEXT_CALL_RETRIES})", "warning")
+            writelog(f"No real tool call was made; asking for one ({text_call_retries}/{MAX_TEXT_CALL_RETRIES})", "warning")
             messages_list.append({"role": "assistant", "content": content})
-            messages_list.append({"role": "user", "content": TEXT_CALL_CORRECTION})
+            messages_list.append({"role": "user", "content": correction})
             continue
 
         # No tool calls detected — this is the final model response. Now
@@ -400,6 +424,11 @@ def main():
         except Exception as e:
             writelog(f"Error in chat loop: {str(e)}", "error")
             print(f"Error: {str(e)}")
+
+@app.exception_handler(SessionNotFoundError)
+def session_not_found_handler(request, exc):
+    """Unknown and invalid session IDs get the same 404 from every endpoint."""
+    return JSONResponse(status_code=404, content={"detail": "Session not found"})
 
 # FastAPI endpoints
 @app.get("/health")
@@ -520,10 +549,7 @@ async def chat_stream_endpoint(message: Message):
 @app.get("/history")
 def history(session_id: str):
     """Get conversation history"""
-    try:
-        session = manager.load_session(session_id)
-    except Exception:
-        return {"error": "Session not found"}
+    session = manager.load_session(session_id)
     return {"history": session.get("messages", []), "session_id": session_id}
 
 @app.post("/tts")
@@ -543,14 +569,9 @@ def sessions_endpoint():
 
 @app.post("/sessions/delete")
 def delete_session_endpoint(req: DeleteSessionRequest):
-    try:
-        deleted = manager.delete_session(req.session_id)
-        if deleted:
-            return {"success": True, "session_id": req.session_id}
-        return {"success": False, "error": "Session not found", "session_id": req.session_id}
-    except Exception as e:
-        writelog(f"Error deleting session {req.session_id}: {str(e)}", "error")
-        return {"success": False, "error": str(e), "session_id": req.session_id}
+    if not manager.delete_session(req.session_id):
+        raise SessionNotFoundError(req.session_id)
+    return {"success": True, "session_id": req.session_id}
 
 if __name__ == "__main__":
     if not is_ollama_running():

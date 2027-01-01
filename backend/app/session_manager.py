@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import List, Dict, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
 from file_handler import FileHandler
@@ -28,6 +28,18 @@ class SessionManager:
             self.fh.write_json(self.metadata_path, [])
 
     def _session_path(self, session_id: str) -> Path:
+        """Return the file path for a session. Every file access goes through here.
+
+        The ID comes from the client, so it must be a UUID in the exact form
+        create_session() produces. Otherwise an ID such as "../artifacts" would
+        point to a file outside the sessions folder.
+        """
+        try:
+            valid = str(UUID(session_id)) == session_id
+        except (ValueError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            raise SessionNotFoundError("Invalid session ID")
         return self.base / f"{session_id}.json"
 
     def _make_serializable(self, obj):
@@ -233,9 +245,11 @@ class SessionManager:
         # remove metadata entry
         meta = self._read_metadata()
         new_meta = [m for m in meta if m.get("session_id") != session_id]
-        if len(new_meta) != len(meta):
+        listed = len(new_meta) != len(meta)
+        if listed:
             self._write_metadata(new_meta)
-        return deleted
+        # A leftover list entry without a file still counts as deleted.
+        return deleted or listed
 
     def get_or_create_session(self, session_id: str, system_instruction: str) -> Dict[str, Any]:
         # Prefer explicit operations: callers should call `load_session()` or `create_session()`.

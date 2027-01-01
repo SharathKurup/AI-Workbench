@@ -197,7 +197,7 @@ Restart the backend after any change to `.env`.
 | `get_datetime` | Current date and time for a location | Internet access |
 | `get_location` | Latitude and longitude of a place | Internet access |
 | `get_weather` | Weather forecast for a city | Tomorrow.io |
-| `get_news` | Latest headlines on a topic | NewsAPI |
+| `get_news` | Latest headlines on a topic | NewsAPI, then SearXNG news if it finds nothing |
 | `get_websearch` | Searches the web and reads the top results | SearXNG |
 | `file_io` | Saves notes, dashboards and exports | - |
 

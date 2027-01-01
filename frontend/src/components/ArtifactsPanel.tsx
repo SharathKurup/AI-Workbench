@@ -8,6 +8,7 @@ import type { Artifact } from "@/types";
 interface ArtifactsPanelProps {
   artifact: Artifact | null;
   isMinimized: boolean;
+  onClose: () => void;
   onToggleMinimize: (minimize: boolean) => void;
 }
 
@@ -44,7 +45,7 @@ function ArtifactContent({ filename, content }: { filename: string; content: str
   return <pre className="artifact-text">{content}</pre>;
 }
 
-export default function ArtifactsPanel({ artifact, isMinimized, onToggleMinimize }: ArtifactsPanelProps) {
+export default function ArtifactsPanel({ artifact, isMinimized, onClose, onToggleMinimize }: ArtifactsPanelProps) {
   const [loaded, setLoaded] = useState<LoadedArtifact | null>(null);
 
   const id = artifact?.id;
@@ -99,10 +100,15 @@ export default function ArtifactsPanel({ artifact, isMinimized, onToggleMinimize
     <section className={`artifacts-canvas ${isMinimized ? "minimized" : ""}`}>
       <header className="canvas-header">
         <div className="canvas-title-group">
-          <h3>{artifact ? filename : "Artifacts"}</h3>
+          <h3 title={artifact ? filename : undefined}>{artifact ? filename : "Artifacts"}</h3>
           <span className="canvas-tag">Preview</span>
         </div>
         <div className="canvas-actions">
+          {artifact && (
+            <button className="canvas-control-btn" onClick={onClose} aria-label={`Close ${filename}`}>
+              Close
+            </button>
+          )}
           <button className="canvas-control-btn" onClick={() => onToggleMinimize(true)}>
             Minimize Panel
           </button>

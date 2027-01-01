@@ -564,12 +564,16 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .canvas-title-group h3 {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .canvas-tag {
   background-color: var(--bg-panel);
@@ -581,7 +585,9 @@ body {
 }
 .canvas-actions {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
+  margin-left: 12px;
 }
 .canvas-control-btn {
   background: transparent;

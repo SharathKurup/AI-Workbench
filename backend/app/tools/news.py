@@ -1,6 +1,7 @@
 from log_config import writelog
 from .tools import Tool
 from .helpers.request_helper import NewsRequest
+from .helpers.web_search_helper import get_domain, search_news
 
 async def news_execute(args):
     topic = args.get("topic")
@@ -15,16 +16,28 @@ async def news_execute(args):
 
 def get_news(topic):
     writelog(f"Fetching news for topic: {topic}", "info")
-    _request = NewsRequest(topic)
-    response = _request.execute_request()
+    articles = []
+    try:
+        response = NewsRequest(topic).execute_request()
+        articles = response.json().get("articles", [])
+        writelog(f"NewsAPI returned {len(articles)} articles for topic: {topic}", "info")
+    except Exception as e:
+        # The error text can contain the request URL, which includes the API key.
+        writelog(f"NewsAPI request failed: {type(e).__name__}", "warning")
 
-    if response.status_code == 200:
-        writelog(f"Received news data for topic: {topic}", "info")
-        response = process_news(response.json())
-        return response
-    else:
-        writelog(f"Failed to fetch news data. Status code: {response.status_code}", "error")
-        return f"Failed to fetch news data. Status code: {response.status_code}"
+    if not articles:
+        # NewsAPI only matches headlines, so longer topics often find nothing.
+        writelog(f"Trying SearXNG news for topic: {topic}", "info")
+        articles = [
+            {
+                "source": {"name": get_domain(item)},
+                "title": item.get("title"),
+                "description": item.get("content"),
+                "url": item.get("url"),
+            }
+            for item in search_news(topic, time_range="month")[:5]
+        ]
+    return process_news({"articles": articles})
 
 def process_news(response):
     results = []

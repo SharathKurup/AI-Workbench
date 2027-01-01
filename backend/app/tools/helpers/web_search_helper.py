@@ -1,5 +1,7 @@
+import re
 from log_config import writelog
-from urllib.parse import urlparse
+from urllib.parse import urlparse, unquote
+from .request_helper import WebSearchRequest
 
 '''
 1. score is already a composite rank SearXNG computes score based on positions across engines — Wikipedia got score: 3 
@@ -21,8 +23,48 @@ ALLOWLIST_BOOST = {
     "github.com", "stackoverflow.com",
     "docs.python.org", "developer.mozilla.org",
     "who.int", "cdc.gov", "nasa.gov", "ibm.com",
-    "microsoft.com", "google.com",
+    "microsoft.com",
 }
+
+# Words that say little about the topic of a search.
+STOPWORDS = set(
+    "a an the of in on at to for from by with and or is are was were what which who where when how why "
+    "do does did can i me my give get find show tell some any about list best top "
+    "latest recent new news current today".split()
+)
+MIN_RELEVANCE = 0.5
+
+def topic_words(text: str) -> set:
+    """Return the main words, cut to 5 letters so "India" also matches "Indian"."""
+    words = re.findall(r"\w+", text.lower().replace("_", " "))
+    return {word[:5] for word in words if word not in STOPWORDS}
+
+def keep_relevant(query: str, results: list) -> list:
+    """Drop results that share fewer than half of the search's main words.
+
+    A search engine that is blocking us can still answer with unrelated pages.
+    This is a rough word match: it does not understand meaning.
+    """
+    wanted = topic_words(query)
+    if not wanted:
+        return results
+    kept = []
+    for result in results:
+        text = " ".join(str(result.get(key) or "") for key in ("title", "content"))
+        found = topic_words(f"{text} {unquote(result.get('url') or '')}")
+        if len(wanted & found) / len(wanted) >= MIN_RELEVANCE:
+            kept.append(result)
+    writelog(f"Relevant to '{query}': {len(kept)} of {len(results)} results", "info")
+    return kept
+
+def search_news(query: str, time_range: str | None = None) -> list:
+    """Search SearXNG's news category. Returns only relevant results, or []."""
+    try:
+        response = WebSearchRequest(query, category="news", time_range=time_range).execute_request()
+        return keep_relevant(query, response.json().get("results", []))
+    except Exception as e:
+        writelog(f"News search failed: {e}", "warning")
+        return []
 
 def filter_and_rank(results: list) -> list:
     seen_domains = set()

@@ -62,3 +62,34 @@ def extract_unsaved_page(content) -> dict | None:
         reply = wrapper.sub(lambda m: "" if page.group(0) in m.group(0) else m.group(0), reply)
     reply = reply.replace(page.group(0), "")
     return {"filename": filename.group(0), "html": html, "reply": reply.strip()}
+
+
+# The user wants a file: "save ...", or "create/make/write ... file/note/...".
+FILE_REQUEST = re.compile(
+    r"\b(?:save|store|export)\b"
+    r"|\b(?:create|make|write|generate|build)\b[^\n]*\b(?:file|note|html|markdown|dashboard)s?\b",
+    re.IGNORECASE,
+)
+# A question about an earlier file, such as "Where did you save it?"
+FILE_QUESTION = re.compile(r"^\s*(?:where|what|which|when|why|how|who|did|do|does|is|are|was|were|has|have)\b", re.IGNORECASE)
+_DONE = r"(?:saved|created|stored|written|generated|exported)"
+_FILE = r"(?:file|note|document|page|dashboard|report|folder)s?"
+FILE_CLAIM = re.compile(
+    rf"\bI(?:['\u2019]ve|\s+have)?\s+(?:\w+\s+){{0,2}}{_DONE}\b[^\n]{{0,100}}\b{_FILE}\b"
+    rf"|\b{_FILE}\b[^\n]{{0,100}}\b(?:has|have|was|were|is)\s+(?:\w+\s+){{0,2}}{_DONE}\b"
+    r"|\bsaved\s+(?:\w+\s+)?(?:to|in|as|under)\b",
+    re.IGNORECASE,
+)
+
+
+def claims_unsaved_file(user_input: str, content) -> bool:
+    """True if the user asked for a file and the reply says it was saved.
+
+    Call this only when no file was saved during the request.
+    """
+    return (
+        isinstance(content, str)
+        and bool(FILE_REQUEST.search(user_input))
+        and not FILE_QUESTION.match(user_input)
+        and bool(FILE_CLAIM.search(content))
+    )

@@ -554,7 +554,12 @@ export default function Home() {
           </div>
         </div>
 
-        <ArtifactsPanel artifact={selectedArtifact} isMinimized={isCanvasMinimized} onToggleMinimize={toggleCanvas} />
+        <ArtifactsPanel
+          artifact={selectedArtifact}
+          isMinimized={isCanvasMinimized}
+          onClose={() => setSelectedArtifact(null)}
+          onToggleMinimize={toggleCanvas}
+        />
       </div>
     </div>
   );

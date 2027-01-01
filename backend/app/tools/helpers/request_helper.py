@@ -50,7 +50,7 @@ class NewsRequest:
 
     def execute_request(self):
         try:
-            response = requests.get(self.url, params=self.params, verify=certifi.where())
+            response = requests.get(self.url, params=self.params, timeout=10, verify=certifi.where())
             if response.status_code == 200:
                 return response
             else:
@@ -59,18 +59,23 @@ class NewsRequest:
             raise ValueError(f"Error executing request: {str(e)}")
 
 class WebSearchRequest:
-    def __init__(self, query):
+    def __init__(self, query, category="general", time_range=None):
         self.query = query
         self.url = config.SEARXNG
         self.params = {
             "q": self.query,
             "format": "json",
+            "categories": category,
+            "safesearch": 2,  # strict
         }
+        if time_range:
+            self.params["time_range"] = time_range  # day, month or year
+        # News engines are slower to answer than general ones.
+        self.timeout = 10 if category == "news" else 5
 
     def execute_request(self):
         try:
-            timeout = 5
-            response = requests.get(self.url, params=self.params, timeout=timeout, verify=certifi.where())
+            response = requests.get(self.url, params=self.params, timeout=self.timeout, verify=certifi.where())
             response.raise_for_status()
             if response.status_code == 200:
                 return response
