@@ -187,6 +187,7 @@ class SessionManager:
         Ensures each message is a dict with `role` and string `content` only.
         """
         from response_parser import parse_model_response
+        from spoken import without_speech_rules
 
         session = self.load_session(session_id)
         messages = session.get("messages", [])
@@ -213,6 +214,8 @@ class SessionManager:
             if not isinstance(content, str):
                 # coerce to string but log upstream callers should fix this
                 content = str(content)
+            if role == "system":
+                content = without_speech_rules(content)
             llm_msgs.append({"role": role, "content": content})
         # Persist migration changes back to session file
         if migrated:

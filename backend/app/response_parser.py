@@ -53,11 +53,6 @@ def split_answer(content: str, tts_formatting: bool) -> ParsedResponse:
     return ParsedResponse(parsed.tts, display)
 
 
-# How much of a reply without a <tts> part to wait for before showing it, in
-# case the tag is still coming.
-HOLD_CHARS = 100
-
-
 def _may_be_label(text: str, label: str) -> bool:
     """True if `text` could be the start of a label such as "2. Display version:"."""
     letters = re.sub(r"[\s*#]", "", text).lower()
@@ -67,18 +62,17 @@ def _may_be_label(text: str, label: str) -> bool:
 def visible_so_far(raw: str, tts_formatting: bool) -> str:
     """Return the part of an unfinished reply that is safe to show in chat.
 
-    Hides the spoken part, the labels copied from tts.txt and tool calls
-    written as text.
+    Hides tool calls written as text, and a spoken part that a model adds unasked.
     """
     if has_text_tool_call(raw):
         return ""
+    # Leave out a tag that has only partly arrived, such as "<call".
+    raw = re.sub(r"<[^<>\n]{0,20}$", "", raw)
     if tts_formatting:
         if "<tts>" in raw:
             spoken, closed, rest = raw.partition("</tts>")
             if not closed or _may_be_label(rest, "2.displayversion:"):
                 return ""
-        elif len(raw) < HOLD_CHARS or _may_be_label(raw, "1.spokenversion:"):
+        elif _may_be_label(raw, "1.spokenversion:"):
             return ""
-    # Leave out a tag that has only partly arrived, such as "<call".
-    raw = re.sub(r"<[^<>\n]{0,20}$", "", raw)
     return split_answer(raw, tts_formatting).display

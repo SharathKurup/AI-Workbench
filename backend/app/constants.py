@@ -35,6 +35,11 @@ class config:
     TITLE_MODEL = (os.getenv("TITLE_MODEL") or "").strip()
     OLLAMA_THINK = os.getenv("OLLAMA_THINK", "false").lower() == "true"
 
+    # The route tool. Without an address, the model is not told about it.
+    OSRM_BASE_URL = (os.getenv("OSRM_BASE_URL") or "").strip().rstrip("/")
+    BIKE_SPEED_KMH = float(os.getenv("BIKE_SPEED_KMH") or "55")
+    CAR_SPEED_KMH = float(os.getenv("CAR_SPEED_KMH") or "65")
+
     TOMORROW_API_KEY = os.getenv("TOMORROW_API_KEY")
     TOMORROW_BASE_URL = os.getenv("TOMORROW_BASE_URL")
     SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL")

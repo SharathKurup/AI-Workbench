@@ -11,9 +11,11 @@ from response_parser import parse_model_response, split_answer
 from request_status import RequestStatus, get_request_status, DECIDING, PREPARING
 import re
 from tool_executor import execute_calls
-from tools.registry import get_tool_schemas
+from tools.registry import get_tool_schemas, TOOL_REGISTRY
 from tools.date_time import time_question_args, time_reply
 from titles import write_title
+from spoken import write_spoken
+from route_check import guesses_route, ROUTE_CORRECTION, ROUTE_WARNING
 from session_manager import SessionManager, SessionNotFoundError
 from fastapi.responses import JSONResponse, StreamingResponse
 import asyncio
@@ -32,10 +34,12 @@ async def lifespan(app: FastAPI):
     config.validate_required_env_vars()
 
     provider.start()
+    if not config.OSRM_BASE_URL:
+        writelog("The route tool is off, because OSRM_BASE_URL is not set in .env.", "info")
     app.state.is_tool = provider.supports_tools()
     app.state.tool_schemas = get_tool_schemas() if app.state.is_tool else None
     global system_instruction
-    system_instruction = getPrompts("system", is_tool=app.state.is_tool, is_tts_formatting=config.IS_TTS_FORMATTING)
+    system_instruction = getPrompts("system", is_tool=app.state.is_tool)
     writelog(f"System instruction loaded. Tool mode: {app.state.is_tool}", "info")
 
     yield  # app runs here
@@ -187,6 +191,9 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
     text_call_retries = 0
     empty_reply_retried = False
     file_saved = False
+    route_found = False
+    route_retried = False
+    earlier_messages = list(messages_list)  # up to and including this question
     
     while True:
         if iteration > max_iterations:
@@ -212,18 +219,12 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
         reply = provider.chat(messages_list, tools=tools, progress=progress)
         content = reply.content
 
-        # We must detect tool calls first. If this response contains tool
-        # call markers (or native tool calls), treat it as an
-        # intermediate / planning message and DO NOT extract any <tts>
-        # content yet. Extracting <tts> too early causes progress
-        # acknowledgements to become the spoken output.
         writelog(f"Model response: {str(content)}...", "info")
 
         calls = reply.tool_calls if app.state.is_tool else process_tool_calls(content)
 
         # If there are tool calls, append the raw assistant content as an
-        # intermediate message and loop to execute tools. Do NOT parse
-        # or store any <tts> at this stage.
+        # intermediate message and loop to execute tools.
         if calls:
             assistant_message = {"role": "assistant", "content": content}
             if app.state.is_tool:
@@ -240,6 +241,10 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
             file_saved = file_saved or any(
                 r["tool"] == "file_io" and isinstance(r["raw"], dict) and r["raw"].get("success")
                 for r in results
+            )
+
+            route_found = route_found or any(
+                r["tool"] == "get_route" and isinstance(r["raw"], dict) for r in results
             )
 
             search_tool_results = [r for r in results if r.get("tool") == "get_websearch"]
@@ -303,8 +308,8 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
             messages_list.append({"role": "user", "content": correction})
             continue
 
-        # No tool calls detected — this is the final model response. Now
-        # parse out any <tts> section and store/display appropriately.
+        # No tool calls detected — this is the final model response. Take out a
+        # <tts> section if the model wrote one without being asked.
         parsed = parse_model_response(content)
         display = parsed.display.strip() if parsed.display else ""
         tts_text = parsed.tts
@@ -322,6 +327,20 @@ def chat_loop(user_input, messages_list, session_id: str | None = None, progress
                 continue
             writelog("Model returned an empty reply again; giving up", "warning")
             display = content = EMPTY_REPLY_FALLBACK
+
+        # The model sometimes makes up distances or directions instead of using
+        # the route tool. Ask once for a real call, then warn the reader.
+        if "get_route" in TOOL_REGISTRY and not route_found:
+            tool_results = [m for m in messages_list[len(earlier_messages):] if m["role"] in ("tool", "system")]
+            if guesses_route(earlier_messages, tool_results, display):
+                if not route_retried:
+                    route_retried = True
+                    writelog("The reply has route details that no tool gave; asking for get_route", "warning")
+                    messages_list.append({"role": "assistant", "content": display})
+                    messages_list.append({"role": "user", "content": ROUTE_CORRECTION})
+                    continue
+                writelog("The reply still has route details that no tool gave; adding a warning", "warning")
+                display = content = f"{display}\n\n{ROUTE_WARNING}"
 
         save_reply(display, tts=tts_text)
 
@@ -342,7 +361,8 @@ def run_chat(user_input, messages_list, session_id, progress: RequestStatus) -> 
 def sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
-async def stream_events(task: asyncio.Future, queue: asyncio.Queue, progress: RequestStatus, audio: bool):
+async def stream_events(task: asyncio.Future, queue: asyncio.Queue, progress: RequestStatus,
+                        messages_list: list, audio: bool):
     """Forward live events, then the finished answer, its stats and the audio.
 
     The answer keeps being written and saved if the browser disconnects, because
@@ -367,9 +387,12 @@ async def stream_events(task: asyncio.Future, queue: asyncio.Queue, progress: Re
     yield sse({"type": "summary", "stats": progress.stats()})
 
     audio_b64 = None
-    if answer.tts and audio:
+    if audio and config.IS_TTS_FORMATTING:
         yield sse({"type": "step", "label": "Preparing the audio"})
-        audio_bytes = await send_to_tts_async(answer.tts)
+        # Plain time questions bring their own spoken text.
+        spoken = answer.tts or await asyncio.get_running_loop().run_in_executor(
+            None, write_spoken, provider, messages_list, app.state.tool_schemas)
+        audio_bytes = await send_to_tts_async(spoken) if spoken else None
         if audio_bytes:
             audio_b64 = base64.b64encode(audio_bytes).decode()
     yield sse({"type": "done", "audio": audio_b64})
@@ -518,7 +541,7 @@ async def chat_stream_endpoint(message: Message):
     task.add_done_callback(lambda _: queue.put_nowait(None))
 
     return StreamingResponse(
-        stream_events(task, queue, progress, message.audio),
+        stream_events(task, queue, progress, messages_list, message.audio),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

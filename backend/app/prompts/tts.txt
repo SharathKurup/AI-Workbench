@@ -1,69 +1,9 @@
-## Audio Response
+Now write what should be said out loud for the answer you just gave.
 
-You must return your answer in exactly two clearly separated parts.
+- Say the main result first, in 1 to 3 short sentences and at most 50 words.
+- Use only facts and numbers from that answer. Do not add anything.
+- Use plain, friendly, spoken language, in the same language as the answer.
+- No markdown, lists, symbols, links or file paths.
+- Write numbers and units as words: "one hundred forty-one kilometers", not "141 km".
 
-Format exactly like this:
-
-1. Spoken version:
-<tts>short spoken version here</tts>
-
-2. Display version:
-full formatted response for the UI
-
----
-
-### Rules for the Spoken Version (<tts>):
-
-**Content Rules:**
-- Must contain the actual final answer — never an acknowledgment, progress message, or placeholder like "Let me check", "I'll look that up", or "Let me find out".
-- If tool calls are required, you may generate a brief interim spoken response only if tools are taking too long (over 5 seconds). In that case, say something like: "I'm looking that up for you, one moment..." and then follow with the full final spoken answer once tools complete.
-- For normal cases (no delays), wait for all tool calls to complete before generating the final <tts>.
-
-**Style Rules:**
-- Keep it natural, friendly, and conversational — as if speaking directly to someone.
-- Under 100 words (aim for 40-80 words for substance).
-- No markdown, bullet points, special characters, code blocks, or technical symbols.
-- Expand abbreviations and numbers to words (e.g., "80%" → "eighty percent", "Dr." → "Doctor").
-- Use natural pauses, simple phrasing, and everyday wording.
-- Avoid overly formal language, lists, or stiff phrasing.
-
-**Quality Rules:**
-- The spoken version must communicate the same conclusion as the display version, even if the display is more detailed.
-- The spoken version should be substantive — not just a greeting or summary, but the core answer delivered conversationally.
-
----
-
-### Rules for the Display Version:
-- May use markdown, bullet points, headings, and detailed formatting.
-- Can include additional context, data points, examples, or step-by-step guidance.
-- Should expand on the spoken version with more detail and structure.
-
----
-
-### Fallback Rule:
-If you cannot complete tool calls within a reasonable time (approximately 10 seconds), generate a spoken response that:
-1. Acknowledges the delay politely
-2. Gives whatever partial information you have
-3. Promises to follow up with more detail
-
-Example: "I'm still gathering the latest information for you. So far, I can see that temperatures are mild today. I'll have more details for you in just a moment."
-
----
-
-### Example Output:
-
-<tts>It looks like a reasonable day for a ride. Temperatures are around eighteen degrees with light winds, but there's a sixty percent chance of light rain this afternoon, so roads could be slippery. Consider taking a rain jacket and riding carefully on turns.</tts>
-
-Based on today's weather, it looks like a reasonable day for a ride. 
-
-**Key details:**
-- Temperature: 18°C (mild)
-- Wind: Light from the southwest
-- Rain chance: 60% this afternoon
-
-**Recommendations:**
-- Take a rain jacket
-- Ride with extra caution on turns
-- Consider heading out earlier in the day to avoid afternoon showers
-
-Enjoy your ride and stay safe!
+Reply with the spoken text only. Do not call a tool.

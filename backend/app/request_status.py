@@ -17,6 +17,7 @@ TOOL_LABELS = {
     "get_datetime": "Checking the time",
     "get_location": "Finding the location",
     "file_io": "Saving the file",
+    "get_route": "Finding the route",
 }
 DECIDING = "Deciding what to do"
 PREPARING = "Preparing the answer"

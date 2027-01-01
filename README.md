@@ -26,6 +26,7 @@ It is also a learning project. The chat loop, tool calling and streaming are wri
 | Ollama | 11434 | Yes, unless you use another model service | Runs the language model |
 | SearXNG | 8080 | Optional | Web search tool |
 | Kitten TTS Server | 8005 | Optional | Spoken answers |
+| OSRM | 5000 | Optional | Route tool |
 | Tomorrow.io | - | Optional | Weather tool (needs an API key) |
 | NewsAPI | - | Optional | News tool (needs an API key) |
 
@@ -112,6 +113,11 @@ NEWS_API_BASE_URL=
 # Web search
 SEARXNG_BASE_URL=
 
+# Routes (optional)
+# OSRM_BASE_URL=http://127.0.0.1:5000
+# BIKE_SPEED_KMH=
+# CAR_SPEED_KMH=
+
 # Text-to-speech
 TTS_URL=
 TTS_VOICE=
@@ -144,6 +150,9 @@ IS_TTS_FORMATTING=
 | `LLM_API_KEY` | No | API key of the service. Leave blank for a local server without one |
 | `LLM_SUPPORTS_TOOLS` | No | `false` if the model cannot call tools (default `true`) |
 | `LLM_EXTRA_BODY` | No | Extra request fields for the service, as a JSON object on one line |
+| `OSRM_BASE_URL` | No | Address of your OSRM route server. Turns on the route tool |
+| `BIKE_SPEED_KMH` | No | Highest average speed for motorcycle times (default `55`) |
+| `CAR_SPEED_KMH` | No | Highest average speed for car times (default `65`) |
 | `BACKEND_HOST` | No | Address the backend listens on (default `127.0.0.1`, this computer only) |
 | `BACKEND_PORT` | No | Port the backend listens on (default `8000`) |
 | `FRONTEND_ORIGINS` | No | Addresses the interface is opened from, separated by commas (default `http://localhost:3000,http://127.0.0.1:3000`) |
@@ -261,6 +270,10 @@ To check the backend on its own, open <http://127.0.0.1:8000/health>, which shou
 
 Restart the backend after any change to `.env`.
 
+### Route data (OSRM)
+
+Gives road distances, travel times and routes for a motorcycle or car, without the internet or an API key. It needs a map that you download and prepare once. Follow [Setting up route data](docs/route-data.md).
+
 ## Available tools
 
 | Tool | What it does | Needs |
@@ -270,6 +283,7 @@ Restart the backend after any change to `.env`.
 | `get_weather` | Weather forecast for a city | Tomorrow.io |
 | `get_news` | Latest headlines on a topic | NewsAPI, then SearXNG news if it finds nothing |
 | `get_websearch` | Searches the web and reads the top results | SearXNG |
+| `get_route` | Road distance, time and main roads between places, with directions if you ask | OSRM and a place list. Hidden until `OSRM_BASE_URL` is set |
 | `file_io` | Saves notes, dashboards and exports | - |
 
 The **Research** workflow in the interface is a placeholder and does not perform research yet.
@@ -294,7 +308,7 @@ flowchart LR
 3. `chat_loop` in `main.py` sends the conversation and a description of each tool to the model.
 4. If the model asks for a tool, the backend runs it, adds the result to the conversation and asks the model again. This repeats for up to 5 rounds.
 5. When the model answers without asking for a tool, that is the final answer. It is checked, saved and shown.
-6. If speech is on, the spoken version is turned into audio and sent last.
+6. If speech is on, the model is asked once more, for a short spoken version of its answer. This is turned into audio and sent last.
 
 A model only ever produces text. It cannot search or save anything itself: it *asks* for a tool, and ordinary code does the work. This loop is what people usually call an "agent".
 
@@ -334,6 +348,8 @@ Local models make mistakes that larger ones rarely do. A prompt makes good behav
 | Says a file was saved without saving it | Detects the claim and asks for a real tool call |
 | Writes a tool call as plain text | Hides it and asks for a real one |
 | Invents the current time | Answers simple time questions without the model |
+| Invents distances or directions | Asks for a real call to the route tool, then adds a warning |
+| Announces a tool instead of using it | Keeps the rules for spoken answers out of the main prompt |
 | Searches for the same thing repeatedly | Returns the earlier result |
 | Receives unrelated search results | Drops results that share too few words with the search, then tries news |
 | Returns an empty answer | Asks once more, then says so |
@@ -345,6 +361,7 @@ Everything is inside `backend/workspace/`, which Git ignores:
 - `sessions/`: one JSON file per conversation, plus `metadata.json` for the list
 - `dashboards/` (HTML pages), `notes/` (`.md` and `.txt`), `exports/` (`.json` and `.xml`): files the assistant saved. The app chooses the folder from the file type
 - `artifacts.json`: the list of saved files
+- `places.db`: place names for the route tool, if you created it
 
 Deleting a conversation or a file in the interface removes it from this folder.
 
@@ -357,7 +374,7 @@ Deleting a conversation or a file in the interface removes it from this folder.
 
 ### What leaves your computer
 
-With Ollama, the conversation stays on your computer, but tools need the internet. Search words go to the engines enabled in SearXNG, news topics to NewsAPI, and place names to Tomorrow.io and OpenStreetMap. With an online model service, whole conversations are sent to that service.
+With Ollama, the conversation stays on your computer, but tools need the internet. Search words go to the engines enabled in SearXNG, news topics to NewsAPI, and place names for weather and time to Tomorrow.io and OpenStreetMap. The route tool sends nothing. With an online model service, whole conversations are sent to that service.
 
 ## Extending it
 
@@ -404,8 +421,12 @@ AI-Workbench/
 │   │   ├── request_status.py   # Live status of each request
 │   │   ├── tool_executor.py    # Runs tool calls
 │   │   ├── parser.py           # Finds tool calls and false claims in text
+│   │   ├── route_check.py      # Notices distances the model made up
 │   │   ├── session_manager.py  # Saves chat sessions
+│   │   ├── places.py           # Finds places by name, offline
+│   │   ├── import_places.py    # Creates the place list from a map
 │   │   ├── titles.py           # Writes short chat titles
+│   │   ├── spoken.py           # Gets a short spoken version of an answer
 │   │   ├── tts.py              # Text-to-speech
 │   │   ├── prompts/            # System prompts
 │   │   └── tools/              # Tools and their registry

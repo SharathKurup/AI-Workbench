@@ -4,6 +4,8 @@ from .weather import weather_tool, weather_execute
 from .news import news_tool, news_execute
 from .web_search import web_search_tool, websearch_execute
 from .file_io import file_io_tool, file_io_execute
+from .route import route_tool, route_execute
+from constants import config
 
 # Single source of truth for all tools
 # TOOLS = [location_tool, date_time_tool, weather_tool, news_tool, web_search_tool, file_io_tool]
@@ -17,7 +19,9 @@ TOOL_REGISTRY = {
         (weather_tool, weather_execute),
         (news_tool, news_execute),
         (web_search_tool, websearch_execute),
-        (file_io_tool, file_io_execute)
+        (file_io_tool, file_io_execute),
+        # Needs a local route server, so it is offered only when one is set up.
+        *([(route_tool, route_execute)] if config.OSRM_BASE_URL else []),
     ]
 }
 

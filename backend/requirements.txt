@@ -10,6 +10,8 @@ psutil
 trafilatura
 certifi
 requests
+numpy
+osmium #reads the map file for the route tool (import_places.py)
 
 # for tts
 sounddevice 

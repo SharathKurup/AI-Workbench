@@ -37,7 +37,7 @@ def generate_tool_prompt():
     return "\n".join(lines)+"\n"
 
 
-def getPrompts(prompt_name, is_tool=False,is_tts_formatting=False):
+def getPrompts(prompt_name, is_tool=False):
     match prompt_name:
         case "system":
             file_name = "system"
@@ -49,14 +49,9 @@ def getPrompts(prompt_name, is_tool=False,is_tts_formatting=False):
     with open(os.path.join(script_dir, "goal.txt"), "r", encoding="utf-8") as f:
         goal_prompt = f.read()
 
-    tts_prompt = ""
-    if is_tts_formatting:
-        with open(os.path.join(script_dir, "tts.txt"), "r", encoding="utf-8") as f:
-            tts_prompt = f.read()
-
     tool_prompt = generate_tool_prompt() if not is_tool else ""
 
     with open(os.path.join(script_dir, f"{file_name}.txt"), "r", encoding="utf-8") as f:
         prompt = f.read()
 
-    return f"{prompt}\n{tool_prompt}\n{tts_prompt}\n{goal_prompt}"
+    return f"{prompt}\n{tool_prompt}\n{goal_prompt}"
