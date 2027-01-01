@@ -6,10 +6,11 @@ from fastapi import FastAPI, HTTPException
 import uvicorn
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
-from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability
+from ollama_config import is_ollama_running, start_ollama_server, cleanup_ollama, check_model_capability, get_ollama_status
 from prompts.prompt import getPrompts
-from parser import parse_calls, has_text_tool_call, extract_unsaved_page, claims_unsaved_file
-from response_parser import parse_model_response
+from parser import parse_calls, has_text_tool_call, extract_unsaved_page, claims_unsaved_file, FILE_REQUEST
+from response_parser import parse_model_response, split_answer
+from request_status import RequestStatus, get_request_status, DECIDING, PREPARING
 import re
 from tool_executor import execute_calls
 from tools.registry import get_ollama_tools
@@ -20,6 +21,7 @@ import asyncio
 import json
 from tts import speak_raw, extract_tts,speak
 import base64
+from pathlib import Path
 from fastapi.responses import Response
 from contextlib import asynccontextmanager
 from tools.file_io import save_artifact, list_artifacts, read_artifact
@@ -53,15 +55,10 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# 1. Define who is allowed to talk to your API
-origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-]
-
+# Browsers block calls from any other address (CORS).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=config.FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -72,7 +69,7 @@ MODEL_NAME = config.MODEL_NAME
 system_instruction = None
 ollama_tools = None
 # Session manager for persistent sessions
-manager = SessionManager()
+manager = SessionManager(Path(config.WORKSPACE_DIR) / "sessions")
 
 def process_native_tool_calls(response):
     """Extract tool calls from native Ollama response"""
@@ -181,7 +178,14 @@ TEXT_CALL_FALLBACK = (
 )
 
 
-def chat_loop(user_input, messages_list, session_id: str | None = None):
+def chat_loop(user_input, messages_list, session_id: str | None = None, progress: RequestStatus | None = None):
+    progress = progress or RequestStatus(user_input)
+
+    def save_reply(text, tts=None):
+        messages_list.append({"role": "assistant", "content": text})
+        if session_id:
+            manager.append_message(session_id, "assistant", text, tts=tts, stats=progress.stats())
+
     # persist user message first
     messages_list.append({"role": "user", "content": user_input})
     if session_id:
@@ -192,11 +196,10 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
     time_args = time_question_args(user_input)
     if time_args is not None:
         call = {"function": {"name": "get_datetime", "arguments": time_args}}
+        progress.tools_started(["get_datetime"])
         results, _ = execute_calls([call], user_input, native=True)
         display, spoken = time_reply(user_input, time_args, results[0]["raw"])
-        messages_list.append({"role": "assistant", "content": display})
-        if session_id:
-            manager.append_message(session_id, "assistant", display, tts=spoken)
+        save_reply(display, tts=spoken)
         return f"<tts>{spoken}</tts>\n\n{display}" if config.IS_TTS_FORMATTING else display
 
     max_iterations = 5
@@ -211,9 +214,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
     while True:
         if iteration > max_iterations:
             writelog(f"Max tool iterations ({max_iterations}) reached, forcing stop", "warning")
-            messages_list.append({"role": "assistant", "content": MAX_ITERATIONS_FALLBACK})
-            if session_id:
-                manager.append_message(session_id, "assistant", MAX_ITERATIONS_FALLBACK)
+            save_reply(MAX_ITERATIONS_FALLBACK)
             return MAX_ITERATIONS_FALLBACK
 
         # Validate messages_list before sending to the model
@@ -225,7 +226,14 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
         writelog("Calling Ollama API", "info")
         # After the last allowed round, withhold the tools so the model has to answer.
         tools = app.state.ollama_tools if iteration < max_iterations else None
-        response = chat_with_model(MODEL_NAME, messages_list, tools=tools)
+        if iteration == 0:
+            label = DECIDING
+        elif FILE_REQUEST.search(user_input) and not file_saved:
+            label = "Writing your file"  # no live token count: it is a tool call
+        else:
+            label = PREPARING
+        progress.model_started(MODEL_NAME, label)
+        response = chat_with_model(MODEL_NAME, messages_list, tools=tools, progress=progress)
         content = response.get("content", "")
 
         # We must detect tool calls first. If this response contains tool
@@ -253,6 +261,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             # user's message and the final answer.
             messages_list.append(assistant_message)
 
+            progress.tools_started([c["function"]["name"] if app.state.is_tool else c["tool"] for c in calls])
             results, combined_response = execute_calls(calls, user_input, native=app.state.is_tool, seen_calls=seen_calls)
             last_tool_results = results
             file_saved = file_saved or any(
@@ -279,9 +288,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
                             "I searched the web twice but found nothing that matches your request. "
                             "Try different words, or ask me to answer from what I already know, which may be out of date."
                         )
-                        messages_list.append({"role": "assistant", "content": fallback})
-                        if session_id:
-                            manager.append_message(session_id, "assistant", fallback)
+                        save_reply(fallback)
                         writelog("Stopping repeated web-search loop after empty results", "warning")
                         return fallback
                 else:
@@ -319,9 +326,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
         if correction:
             if text_call_retries >= MAX_TEXT_CALL_RETRIES:
                 writelog("Model kept claiming tool calls it did not make; giving up", "warning")
-                messages_list.append({"role": "assistant", "content": TEXT_CALL_FALLBACK})
-                if session_id:
-                    manager.append_message(session_id, "assistant", TEXT_CALL_FALLBACK)
+                save_reply(TEXT_CALL_FALLBACK)
                 return TEXT_CALL_FALLBACK
             text_call_retries += 1
             writelog(f"No real tool call was made; asking for one ({text_call_retries}/{MAX_TEXT_CALL_RETRIES})", "warning")
@@ -349,10 +354,7 @@ def chat_loop(user_input, messages_list, session_id: str | None = None):
             writelog("Model returned an empty reply again; giving up", "warning")
             display = content = EMPTY_REPLY_FALLBACK
 
-        # Append assistant display-only message to the local messages list
-        messages_list.append({"role": "assistant", "content": display})
-        if session_id:
-            manager.append_message(session_id, "assistant", display, tts=tts_text)
+        save_reply(display, tts=tts_text)
 
         writelog("No tool calls detected, returning response", "info")
         content = ensure_news_links(content, last_tool_results)
@@ -363,41 +365,45 @@ async def send_to_tts_async(tts_text: str) -> bytes | None:
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, speak_raw, tts_text)
 
-async def stream_response(content: str):
-    tts_task = None
-    parsed = parse_model_response(content)
-    display_content = parsed.display.strip() if parsed.display else content
-    tts_content = parsed.tts
+def run_chat(user_input, messages_list, session_id, progress: RequestStatus) -> str:
+    """Run chat_loop while listing the request in GET /status."""
+    with progress:
+        return chat_loop(user_input, messages_list, session_id, progress)
 
-    if config.IS_TTS_FORMATTING:
-        if tts_content:
-            writelog(f"Firing TTS async: {tts_content[:80]}...", "info")
-            tts_task = asyncio.create_task(send_to_tts_async(tts_content))
-        else:
-            display_content = content
-        # Hard fallback strip
-        display_content = re.sub(r'\n*<tts>.*?</tts>', '', display_content, flags=re.DOTALL).strip()
-        display_content = re.sub(r'\n\*{3,}\s*$', '', display_content).strip()
-    else:
-        display_content = content
+def sse(event: dict) -> str:
+    return f"data: {json.dumps(event)}\n\n"
 
-    # Stream display content
-    words = display_content.split(" ")
-    for i, word in enumerate(words):
-        chunk = word if i == len(words) - 1 else word + " "
-        data = json.dumps({"token": chunk, "done": False})
-        yield f"data: {data}\n\n"
-        await asyncio.sleep(0.05)
+async def stream_events(task: asyncio.Future, queue: asyncio.Queue, progress: RequestStatus, audio: bool):
+    """Forward live events, then the finished answer, its stats and the audio.
 
-    # Wait for TTS and embed audio in done event
+    The answer keeps being written and saved if the browser disconnects, because
+    chat_loop runs in its own thread.
+    """
+    while (event := await queue.get()) is not None:
+        yield sse(event)
+
+    try:
+        content = await task
+    except Exception as e:
+        writelog(f"Error in chat stream endpoint: {str(e)}", "error")
+        yield sse({"type": "error", "message": str(e)})
+        return
+
+    # The checks in chat_loop can change the answer after it was streamed.
+    answer = split_answer(content, config.IS_TTS_FORMATTING)
+    progress.show_final(answer.display)
+    await asyncio.sleep(0)  # let the events above reach the queue
+    while not queue.empty():
+        yield sse(queue.get_nowait())
+    yield sse({"type": "summary", "stats": progress.stats()})
+
     audio_b64 = None
-    if tts_task:
-        audio_bytes = await tts_task
+    if answer.tts and audio:
+        yield sse({"type": "step", "label": "Preparing the audio"})
+        audio_bytes = await send_to_tts_async(answer.tts)
         if audio_bytes:
             audio_b64 = base64.b64encode(audio_bytes).decode()
-            writelog("Audio embedded in done event", "info")
-
-    yield f"data: {json.dumps({'token': '', 'done': True, 'audio': audio_b64})}\n\n"
+    yield sse({"type": "done", "audio": audio_b64})
 
 def main():
     """Console-based chat interface"""
@@ -438,6 +444,7 @@ def health():
 class Message(BaseModel):
     content: str
     session_id: str | None = None
+    audio: bool = True  # False skips generating speech
 
 class DeleteSessionRequest(BaseModel):
     session_id: str
@@ -459,7 +466,7 @@ def chat_endpoint(message: Message):
     messages_list = manager.get_llm_messages(session_id)
     
     try:
-        response = chat_loop(user_input, messages_list, session_id)
+        response = run_chat(user_input, messages_list, session_id, RequestStatus(user_input))
         return {
             "role": "assistant",
             "content": response,
@@ -519,32 +526,33 @@ async def chat_stream_endpoint(message: Message):
     writelog("End of messages_list", "debug")
     writelog(f"Using session ID: {session_id}", "info")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
+    queue = asyncio.Queue()
+    # chat_loop runs in a worker thread, and an asyncio queue may only be used
+    # from the event loop's thread.
+    progress = RequestStatus(user_input, on_event=lambda e: loop.call_soon_threadsafe(queue.put_nowait, e))
+    task = loop.run_in_executor(None, run_chat, user_input, messages_list, session_id, progress)
+    task.add_done_callback(lambda _: queue.put_nowait(None))
 
-    try:
-        content = await loop.run_in_executor(None, chat_loop, user_input, messages_list, session_id)
+    return StreamingResponse(
+        stream_events(task, queue, progress, message.audio),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Session-Id": session_id,
+            "Connection": "keep-alive"
+        }
+    )
 
-        return StreamingResponse(
-            stream_response(content), 
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Session-Id": session_id,
-                "Connection": "keep-alive"
-            }
-        )
-    except Exception as e:
-        writelog(f"Error in chat stream endpoint: {str(e)}", "error")
-        error_data = json.dumps({"token": f"Error: {str(e)}", "done": True})
-        return StreamingResponse(
-            (f"data: {error_data}\n\n" for _ in range(1)), 
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "X-Session-Id": session_id,
-                "Connection": "keep-alive"
-            }
-        )
+@app.get("/status")
+def status():
+    """Ollama's state, the request being answered and the last few requests."""
+    return {
+        "model": MODEL_NAME,
+        "context_size": config.NUM_CTX,
+        "ollama": get_ollama_status(MODEL_NAME),
+        **get_request_status(),
+    }
 
 @app.get("/history")
 def history(session_id: str):
@@ -582,5 +590,5 @@ if __name__ == "__main__":
         writelog("Ollama server is up and running.", "info")
     
     atexit.register(cleanup_ollama)
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=config.BACKEND_HOST, port=config.BACKEND_PORT)
     # main()

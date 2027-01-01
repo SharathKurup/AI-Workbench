@@ -120,7 +120,7 @@ class SessionManager:
             raise SessionNotFoundError(f"Session not found: {session_id}")
         return self.fh.read_json(path)
 
-    def append_message(self, session_id: str, role: str, content: str, tts: str | None = None):
+    def append_message(self, session_id: str, role: str, content: str, tts: str | None = None, stats: dict | None = None):
         session = self.load_session(session_id)
         # Accept optional tts-aware content; callers should provide plain display
         # strings for `content`. If a dict or non-string shows up, validate
@@ -153,6 +153,8 @@ class SessionManager:
         msg = {"role": role, "content": serial_content}
         if tts:
             msg["tts"] = tts
+        if stats:
+            msg["stats"] = stats
         session.setdefault("messages", []).append(msg)
         session["updated_at"] = _now_iso()
         self.save_session(session)

@@ -4,13 +4,17 @@ import React, { useState, useRef, useEffect } from "react";
 import ChatMessage from "@/app/ChatMessage";
 import Sidebar from "@/components/Sidebar";
 import ArtifactsPanel from "@/components/ArtifactsPanel";
-import type { Artifact } from "@/types";
+import LiveStatus from "@/components/LiveStatus";
+import StatusPanel from "@/components/StatusPanel";
+import { API_URL, ENDPOINTS } from "@/config";
+import type { Artifact, LiveReply, ReplyStats } from "@/types";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
   timestamp: Date;
   isStreaming?: boolean;
+  stats?: ReplyStats;
 }
 
 interface Session {
@@ -31,16 +35,24 @@ export default function Home() {
   const [isCanvasMinimized, setIsCanvasMinimized] = useState(false);
   const [workflow, setWorkflow] = useState<"chat" | "research">("chat");
   const [isInputFocused, setIsInputFocused] = useState(false);
-  const [showToolIndicator, setShowToolIndicator] = useState(false);
+  const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
   const [isBackendAvailable, setIsBackendAvailable] = useState(true);
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // Follow new text only while the user is at the bottom of the chat.
+  const followChatRef = useRef(true);
+  // Number of the reply being shown. Opening another chat changes it, so a reply
+  // that is still arriving cannot write into that chat.
+  const replyRef = useRef(0);
+  // The current setting, for replies that started before it was changed.
+  const audioEnabledRef = useRef(true);
+  const playingAudioRef = useRef<HTMLAudioElement | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const fetchArtifacts = async (): Promise<Artifact[] | null> => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/artifacts");
+      const res = await fetch(ENDPOINTS.artifacts);
       if (!res.ok) {
         console.error("Failed to fetch artifacts:", res.status);
         setIsBackendAvailable(false);
@@ -62,7 +74,7 @@ export default function Home() {
   useEffect(() => {
     const fetchSessions = async () => {
       try {
-        const res = await fetch("http://127.0.0.1:8000/sessions");
+        const res = await fetch(ENDPOINTS.sessions);
         
         if (!res.ok) {
           console.error("Failed to fetch sessions:", res.status);
@@ -85,7 +97,9 @@ export default function Home() {
 
   // Scroll to bottom on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    if (followChatRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    }
   }, [messages]);
 
   // Focus input on load
@@ -93,20 +107,45 @@ export default function Home() {
     inputRef.current?.focus();
   }, []);
 
+  const handleThreadScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+    followChatRef.current = scrollHeight - scrollTop - clientHeight < 80;
+  };
+
+  const refreshSessions = async () => {
+    try {
+      const res = await fetch(ENDPOINTS.sessions);
+      if (res.ok) {
+        const data = await res.json();
+        setSessions(data.sessions || []);
+      }
+    } catch (error) {
+      console.error("Failed to refresh sessions:", error);
+    }
+  };
+
+  // Stop showing the reply in progress. The backend still finishes and saves it.
+  const leaveCurrentReply = () => {
+    if (isLoading) refreshSessions(); // a new chat is not in the sidebar yet
+    replyRef.current += 1;
+    followChatRef.current = true;
+    setIsLoading(false);
+    setLiveReply(null);
+  };
+
   // Load session history
   const loadSession = async (session_id: string) => {
     if (!isBackendAvailable) {
       console.warn("Backend not available, cannot load session");
       return;
     }
+    if (isLoading && session_id === sessionId) return;
 
     const chatPanel = document.getElementById("chatPanel");
     chatPanel?.classList.add("workspace-blurring");
 
     try {
-      const res = await fetch(
-        `http://127.0.0.1:8000/history?session_id=${session_id}`
-      );
+      const res = await fetch(ENDPOINTS.history(session_id));
       
       if (!res.ok) {
         console.error("Failed to load session:", res.status);
@@ -122,7 +161,9 @@ export default function Home() {
           content: item.content || "",
           timestamp: new Date(),
           isStreaming: false,
+          stats: item.stats,
         }));
+      leaveCurrentReply();
       setMessages(msgs);
       setSessionId(session_id);
       setIsBackendAvailable(true);
@@ -141,28 +182,15 @@ export default function Home() {
     setMessages([]);
     setSessionId(null);
     setInput("");
-    setIsLoading(false);
-    setShowToolIndicator(false);
+    leaveCurrentReply();
     inputRef.current?.focus();
-  };
-
-  const refreshSessions = async () => {
-    try {
-      const res = await fetch("http://127.0.0.1:8000/sessions");
-      if (res.ok) {
-        const data = await res.json();
-        setSessions(data.sessions || []);
-      }
-    } catch (error) {
-      console.error("Failed to refresh sessions:", error);
-    }
   };
 
   const handleDeleteSession = async () => {
     if (!pendingDeleteSessionId) return;
 
     try {
-      const res = await fetch("http://127.0.0.1:8000/sessions/delete", {
+      const res = await fetch(ENDPOINTS.deleteSession, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: pendingDeleteSessionId }),
@@ -172,6 +200,7 @@ export default function Home() {
 
       setPendingDeleteSessionId(null);
       if (sessionId === pendingDeleteSessionId) {
+        leaveCurrentReply();
         setMessages([]);
         setSessionId(null);
       }
@@ -179,6 +208,21 @@ export default function Home() {
     } catch (error) {
       console.error("Failed to delete session", error);
       setPendingDeleteSessionId(null);
+    }
+  };
+
+  const playAudio = (base64: string) => {
+    if (!audioEnabledRef.current) return;
+    try {
+      const audioBytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([audioBytes], { type: "audio/wav" }));
+      const audio = new Audio(url);
+      playingAudioRef.current?.pause();
+      playingAudioRef.current = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.play().catch((e) => console.error("Audio playback error", e));
+    } catch (e) {
+      console.error("Audio playback error", e);
     }
   };
 
@@ -192,7 +236,7 @@ export default function Home() {
         ...prev,
         {
           role: "assistant",
-          content: "❌ Cannot connect to the backend server. Please make sure the server is running at http://127.0.0.1:8000",
+          content: `❌ Cannot connect to the backend server. Please make sure the server is running at ${API_URL}`,
           timestamp: new Date(),
           isStreaming: false,
         },
@@ -210,7 +254,14 @@ export default function Home() {
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsLoading(true);
-    setShowToolIndicator(true);
+    setLiveReply({ label: "Sending your message", startedAt: Date.now(), tokens: 0 });
+    followChatRef.current = true;
+    const replyNumber = ++replyRef.current;
+    const isCurrentReply = () => replyRef.current === replyNumber;
+    const updateReply = (changes: Partial<Message>) => {
+      if (!isCurrentReply()) return;
+      setMessages((prev) => [...prev.slice(0, -1), { ...prev[prev.length - 1], ...changes }]);
+    };
 
     setMessages((prev) => [
       ...prev,
@@ -225,32 +276,22 @@ export default function Home() {
     try {
       const isResearchWorkflow = workflow === "research";
       const endpoint = isResearchWorkflow
-        ? "http://127.0.0.1:8000/research"
-        : "http://127.0.0.1:8000/chat/stream";
+        ? ENDPOINTS.research
+        : ENDPOINTS.chatStream;
 
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: userInput, session_id: sessionId }),
+        body: JSON.stringify({ content: userInput, session_id: sessionId, audio: audioEnabled }),
       });
 
       if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+      if (!isCurrentReply()) return;
 
       if (isResearchWorkflow) {
         const data = await response.json();
         const researchResponse = data.content || "Research Endpoint invoked";
-        setMessages((prev) => {
-          const updated = [...prev];
-          const last = updated[updated.length - 1];
-          if (last.role === "assistant") {
-            updated[updated.length - 1] = {
-              ...last,
-              content: researchResponse,
-              isStreaming: false,
-            };
-          }
-          return updated;
-        });
+        updateReply({ content: researchResponse, isStreaming: false });
         await fetchArtifacts();
       } else {
         const newSessionId = response.headers.get("X-Session-Id");
@@ -263,11 +304,13 @@ export default function Home() {
         let buffer = "";
         let fullContent = "";
 
-        setShowToolIndicator(false);
-
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (!isCurrentReply()) {
+            await reader.cancel();
+            return;
+          }
 
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
@@ -275,60 +318,40 @@ export default function Home() {
 
           for (const line of lines) {
             if (!line.startsWith("data: ")) continue;
-            try {
-              const data = JSON.parse(line.slice(6));
-              if (data.done) {
-                if (data.audio && audioEnabled) {
-                  try {
-                    const audioBytes = Uint8Array.from(
-                      atob(data.audio),
-                      (c) => c.charCodeAt(0)
-                    );
-                    const blob = new Blob([audioBytes], { type: "audio/wav" });
-                    const url = URL.createObjectURL(blob);
-                    const audio = new Audio(url);
-                    audio.play();
-                    audio.onended = () => URL.revokeObjectURL(url);
-                  } catch (e) {
-                    console.error("Audio playback error", e);
-                  }
-                }
+            const event = JSON.parse(line.slice(6));
+            switch (event.type) {
+              case "step":
+                setLiveReply((prev) => prev && { ...prev, label: event.label });
                 break;
-              }
-
-              if (data.token) {
-                fullContent += data.token;
-                setMessages((prev) => {
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (last.role === "assistant") {
-                    updated[updated.length - 1] = {
-                      ...last,
-                      content: fullContent,
-                      isStreaming: true,
-                    };
-                  }
-                  return updated;
-                });
-              }
-            } catch {
-              // skip incomplete JSON
+              case "tokens":
+                setLiveReply((prev) => prev && { ...prev, tokens: event.count });
+                break;
+              case "text":
+                fullContent += event.text;
+                updateReply({ content: fullContent });
+                break;
+              case "replace": // a check changed text that was already shown
+                fullContent = event.text;
+                updateReply({ content: fullContent });
+                break;
+              case "summary":
+                updateReply({ stats: event.stats, isStreaming: false });
+                break;
+              case "error":
+                updateReply({ content: `❌ ${event.message}`, isStreaming: false });
+                break;
+              case "done":
+                if (event.audio) playAudio(event.audio);
+                break;
             }
           }
         }
-
-        setMessages((prev) => {
-          const updated = [...prev];
-          const last = updated[updated.length - 1];
-          if (last.role === "assistant") {
-            updated[updated.length - 1] = { ...last, isStreaming: false };
-          }
-          return updated;
-        });
+        if (!isCurrentReply()) return;
+        updateReply({ isStreaming: false });
 
         // Refresh sessions
         try {
-          const sessionsRes = await fetch("http://127.0.0.1:8000/sessions");
+          const sessionsRes = await fetch(ENDPOINTS.sessions);
           if (sessionsRes.ok) {
             const data = await sessionsRes.json();
             setSessions(data.sessions || []);
@@ -347,24 +370,19 @@ export default function Home() {
         }
       }
     } catch (error) {
+      if (!isCurrentReply()) return;
       console.error("Request error:", error);
       setIsBackendAvailable(false);
-      setMessages((prev) => {
-        const updated = [...prev];
-        const last = updated[updated.length - 1];
-        if (last.role === "assistant") {
-          updated[updated.length - 1] = {
-            ...last,
-            content: "❌ Connection error. Please check if the backend server is running at http://127.0.0.1:8000",
-            isStreaming: false,
-          };
-        }
-        return updated;
+      updateReply({
+        content: `❌ Connection error. Please check if the backend server is running at ${API_URL}`,
+        isStreaming: false,
       });
     } finally {
-      setIsLoading(false);
-      setShowToolIndicator(false);
-      inputRef.current?.focus();
+      if (isCurrentReply()) {
+        setIsLoading(false);
+        setLiveReply(null);
+        inputRef.current?.focus();
+      }
     }
   };
 
@@ -391,7 +409,10 @@ export default function Home() {
   const isWorkflowCompact = isInputFocused;
 
   const toggleAudio = () => {
-    setAudioEnabled((prev) => !prev);
+    const enabled = !audioEnabled;
+    setAudioEnabled(enabled);
+    audioEnabledRef.current = enabled;
+    if (!enabled) playingAudioRef.current?.pause();
   };
 
   return (
@@ -434,10 +455,11 @@ export default function Home() {
         <div className="chat-panel" id="chatPanel">
           <header className="top-bar">
             <div className="top-bar-left">
-              <div className={`status-pill ${!isBackendAvailable ? "border-red-500" : ""}`}>
-                <div className={`status-dot ${!isBackendAvailable ? "bg-red-500 shadow-red-500" : ""}`}></div>
-                {isBackendAvailable ? "Ollama: Connected" : "⚠️ Backend Unavailable"}
-              </div>
+              <StatusPanel
+                isBackendAvailable={isBackendAvailable}
+                isWorking={isLoading}
+                onBackendAvailable={setIsBackendAvailable}
+              />
             </div>
             <div className={`top-bar-right ${isCanvasMinimized ? "canvas-minimized" : ""}`}>
               <div
@@ -459,7 +481,7 @@ export default function Home() {
             </div>
           </header>
 
-          <div className="conversation-thread">
+          <div className="conversation-thread" onScroll={handleThreadScroll}>
             {messages.length === 0 && !isLoading && (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center text-gray-500">
@@ -468,7 +490,7 @@ export default function Home() {
                   <p className="text-xs text-gray-600 mt-2">Press Enter to send</p>
                   {!isBackendAvailable && (
                     <p className="text-xs text-red-400 mt-4">
-                      ⚠️ Cannot connect to backend server. Please start the server at http://127.0.0.1:8000
+                      ⚠️ Cannot connect to backend server. Please start the server at {API_URL}
                     </p>
                   )}
                 </div>
@@ -481,22 +503,18 @@ export default function Home() {
                 message={msg.content}
                 isAI={msg.role === "assistant"}
                 timestamp={msg.timestamp}
-                isStreaming={msg.isStreaming}
+                stats={msg.stats}
                 showAvatar={idx === 0 || messages[idx - 1]?.role !== msg.role}
                 isConsecutive={idx > 0 && messages[idx - 1]?.role === msg.role}
               />
             ))}
 
-            {showToolIndicator && (
-              <div className="message assistant">
-                <div className="tool-indicator-box">
-                  <div className="tool-status-header">
-                    <span>⚙️</span> Processing your request...
-                  </div>
-                  <div className="skeleton-loader"></div>
-                  <div className="skeleton-loader short"></div>
-                </div>
-              </div>
+            {liveReply && (
+              <LiveStatus
+                key={liveReply.startedAt}
+                reply={liveReply}
+                hasText={Boolean(messages.at(-1)?.content)}
+              />
             )}
 
             <div ref={messagesEndRef} />

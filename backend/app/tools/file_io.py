@@ -23,11 +23,12 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 from datetime import datetime, UTC
 import json
+from constants import config
 from log_config import writelog
 from .tools import Tool
 from file_handler import FileHandler
 
-WORKSPACE_ROOT = Path("workspace")
+WORKSPACE_ROOT = Path(config.WORKSPACE_DIR)
 
 ALLOWED_FOLDERS = {
     "sessions",

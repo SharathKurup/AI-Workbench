@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { ENDPOINTS } from "@/config";
 import type { Artifact } from "@/types";
 
 interface Session {
@@ -38,7 +39,7 @@ export default function Sidebar({
     if (!isBackendAvailable) return;
 
     try {
-      const res = await fetch("http://127.0.0.1:8000/sessions/delete", {
+      const res = await fetch(ENDPOINTS.deleteSession, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: sessionId }),

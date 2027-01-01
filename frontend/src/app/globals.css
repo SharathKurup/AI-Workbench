@@ -436,6 +436,103 @@ body {
   font-size: 12px;
   color: var(--accent-teal);
 }
+.live-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.live-status-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background-color: var(--accent-teal);
+  animation: statusPulse 1.4s ease-in-out infinite alternate;
+}
+.live-status-label {
+  color: var(--accent-teal);
+}
+.live-status-details {
+  font-variant-numeric: tabular-nums;
+}
+@keyframes statusPulse {
+  from { opacity: 0.3; }
+  to { opacity: 1; }
+}
+.reply-stats {
+  font-size: 11px;
+  color: var(--text-secondary);
+  opacity: 0.75;
+}
+
+.ollama-status {
+  position: relative;
+}
+.ollama-status-pill {
+  cursor: pointer;
+}
+.ollama-status-pill:hover {
+  border-color: var(--accent-teal);
+}
+.ollama-status-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: min(360px, calc(100vw - 48px));
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 16px;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ollama-status-panel h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ollama-status-panel p {
+  margin: 0;
+}
+.ollama-status-panel section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ollama-status-panel h4 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+.ollama-status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  font-variant-numeric: tabular-nums;
+}
+.ollama-status-request {
+  margin-bottom: 10px;
+}
+.ollama-status-question {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.ollama-status-meta {
+  font-size: 11px;
+}
+
 .skeleton-loader {
   height: 8px;
   border-radius: 4px;
@@ -447,17 +544,6 @@ body {
 @keyframes skeletonShimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
-}
-
-.streaming-token {
-  display: inline;
-  opacity: 0;
-  transform: translateY(4px);
-  filter: blur(2px);
-  animation: waveTokenIn 0.25s cubic-bezier(0.215, 0.610, 0.355, 1) forwards;
-}
-@keyframes waveTokenIn {
-  to { opacity: 1; transform: translateY(0); filter: blur(0); }
 }
 
 .input-frame {

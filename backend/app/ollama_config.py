@@ -18,6 +18,18 @@ def is_ollama_running() -> bool:
     except Exception:
         return False
 
+def get_ollama_status(model_name: str) -> dict:
+    """Return whether Ollama is running and whether the model is in memory."""
+    try:
+        loaded = ollama.Client(timeout=3).ps().models
+    except Exception:
+        return {"running": False, "loaded": False}
+    wanted = model_name.removesuffix(":latest")
+    return {
+        "running": True,
+        "loaded": any((m.model or "").removesuffix(":latest") == wanted for m in loaded),
+    }
+
 def start_ollama_server() -> bool:
     global _ollama_process
     if is_ollama_running():

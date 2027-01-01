@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ENDPOINTS } from "@/config";
 import type { Artifact } from "@/types";
 
 interface ArtifactsPanelProps {
@@ -59,7 +60,7 @@ export default function ArtifactsPanel({ artifact, isMinimized, onClose, onToggl
 
     const load = async () => {
       try {
-        const res = await fetch(`http://127.0.0.1:8000/artifacts/${encodeURIComponent(id)}`, {
+        const res = await fetch(ENDPOINTS.artifact(id), {
           signal: controller.signal,
         });
         if (!res.ok) throw new Error(`HTTP error: ${res.status}`);

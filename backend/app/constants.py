@@ -2,7 +2,18 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
+def _list(value: str) -> list[str]:
+    """Split a comma-separated value. Browsers send origins without a final slash."""
+    return [item.strip().rstrip("/") for item in value.split(",") if item.strip()]
+
 class config:
+    # Where this server runs, who may call it and where it keeps its data.
+    # `or` also covers a property that is present but blank.
+    BACKEND_HOST = os.getenv("BACKEND_HOST") or "127.0.0.1"
+    BACKEND_PORT = int(os.getenv("BACKEND_PORT") or "8000")
+    FRONTEND_ORIGINS = _list(os.getenv("FRONTEND_ORIGINS") or "http://localhost:3000,http://127.0.0.1:3000")
+    WORKSPACE_DIR = os.getenv("WORKSPACE_DIR") or "workspace"
+
     MODEL_NAME = os.getenv("MODEL_NAME")
     TOMORROW_API_KEY = os.getenv("TOMORROW_API_KEY")
     TOMORROW_BASE_URL = os.getenv("TOMORROW_BASE_URL")
@@ -12,7 +23,7 @@ class config:
     TTS_VOICE = os.getenv("TTS_VOICE")
     TTS_URL = os.getenv("TTS_URL")
     IS_TTS_FORMATTING = os.getenv("IS_TTS_FORMATTING", "False").lower() == "true"
-    NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
+    NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX") or "8192")
     OLLAMA_THINK = os.getenv("OLLAMA_THINK", "false").lower() == "true"
     SEARXNG = os.getenv("SEARXNG_BASE_URL")
 

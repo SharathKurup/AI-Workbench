@@ -98,6 +98,13 @@ SEARXNG_BASE_URL=
 TTS_URL=
 TTS_VOICE=
 IS_TTS_FORMATTING=
+
+# Deployment (optional)
+# BACKEND_HOST=
+# BACKEND_PORT=
+# FRONTEND_ORIGINS=
+# WORKSPACE_DIR=
+# OLLAMA_HOST=
 ```
 
 | Property | Must be present? | Description |
@@ -113,9 +120,13 @@ IS_TTS_FORMATTING=
 | `IS_TTS_FORMATTING` | No | `true` to have chat answers spoken, otherwise `false` (default) |
 | `OLLAMA_NUM_CTX` | No | Context window size, a whole number (default `8192`) |
 | `OLLAMA_THINK` | No | `true` to enable thinking on models that support it (default `false`) |
+| `BACKEND_HOST` | No | Address the backend listens on (default `127.0.0.1`, this computer only) |
+| `BACKEND_PORT` | No | Port the backend listens on (default `8000`) |
+| `FRONTEND_ORIGINS` | No | Addresses the interface is opened from, separated by commas (default `http://localhost:3000,http://127.0.0.1:3000`) |
+| `WORKSPACE_DIR` | No | Folder for sessions and saved files (default `workspace`, inside `backend/`) |
+| `OLLAMA_HOST` | No | Address of the Ollama server, if it is not on this computer |
 
 - **Not using a service?** Keep its property in the file and leave the value blank. The backend refuses to start if one of the "Yes" properties is missing altogether. A tool with blank settings simply fails when it is used.
-- **`OLLAMA_NUM_CTX` must not be blank.** Give it a number, or leave the line commented out.
 
 > **Never commit `.env`.** It holds your API keys. The repository's `.gitignore` already excludes it.
 
@@ -128,7 +139,13 @@ cd frontend
 npm install
 ```
 
-The frontend needs no environment file.
+The frontend calls the backend at `http://127.0.0.1:8000`. To use another address, create `frontend/.env.local`:
+
+```dotenv
+NEXT_PUBLIC_API_URL=https://your-backend-address
+```
+
+Restart `npm run dev` after changing it. For a production build, set it before `npm run build`, because the value is copied into the built files. It is visible to anyone who opens the page, so never put a secret in it.
 
 ## Run the application
 
@@ -150,7 +167,9 @@ Open <http://localhost:3000> and send a message.
 
 To check the backend on its own, open <http://127.0.0.1:8000/health>, which should return `{"status": "ok"}`. Interactive API documentation is at <http://127.0.0.1:8000/docs>.
 
-> The backend listens on all network interfaces and has no authentication. Run it only on a network you trust.
+> By default only this computer can reach the backend. It has no login, so before setting `BACKEND_HOST=0.0.0.0` or putting it online, place it behind something that checks who is calling.
+
+`BACKEND_HOST` and `BACKEND_PORT` apply to `python app/main.py`. With `fastapi dev`, use its `--host` and `--port` options instead.
 
 ## Optional services
 
@@ -209,7 +228,8 @@ The **Research** workflow in the interface is a placeholder and does not perform
 |---|---|---|
 | GET | `/health` | Health check |
 | POST | `/chat` | Send a message and get the full reply |
-| POST | `/chat/stream` | Send a message and stream the reply |
+| POST | `/chat/stream` | Send a message and stream the reply. Set `audio` to `false` to skip speech |
+| GET | `/status` | Ollama's state, the request in progress and the last 10 requests |
 | POST | `/research` | Research workflow (placeholder) |
 | GET | `/sessions` | List saved sessions |
 | POST | `/sessions/delete` | Delete a session |
