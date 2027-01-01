@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import ChatMessage from "@/app/ChatMessage";
 import Sidebar from "@/components/Sidebar";
 import ArtifactsPanel from "@/components/ArtifactsPanel";
+import DeleteConfirm from "@/components/DeleteConfirm";
 import LiveStatus from "@/components/LiveStatus";
 import StatusPanel from "@/components/StatusPanel";
 import { API_URL, ENDPOINTS } from "@/config";
@@ -38,6 +39,9 @@ export default function Home() {
   const [liveReply, setLiveReply] = useState<LiveReply | null>(null);
   const [isBackendAvailable, setIsBackendAvailable] = useState(true);
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null);
+
+  const [pendingDeleteArtifact, setPendingDeleteArtifact] = useState<Artifact | null>(null);
+  const [artifactDeleteError, setArtifactDeleteError] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   // Follow new text only while the user is at the bottom of the chat.
@@ -208,6 +212,27 @@ export default function Home() {
     } catch (error) {
       console.error("Failed to delete session", error);
       setPendingDeleteSessionId(null);
+    }
+  };
+
+  const requestDeleteArtifact = (artifact: Artifact | null) => {
+    setArtifactDeleteError(null);
+    setPendingDeleteArtifact(artifact);
+  };
+
+  const handleDeleteArtifact = async () => {
+    const id = pendingDeleteArtifact?.id;
+    if (!id) return;
+    try {
+      const res = await fetch(ENDPOINTS.artifact(id), { method: "DELETE" });
+      // 404 means it is already gone, which is what the user wanted.
+      if (!res.ok && res.status !== 404) throw new Error(`HTTP error: ${res.status}`);
+      setPendingDeleteArtifact(null);
+      setSelectedArtifact((selected) => (selected?.id === id ? null : selected));
+      await fetchArtifacts();
+    } catch (error) {
+      console.error("Failed to delete artifact:", error);
+      setArtifactDeleteError("The file could not be deleted. Please try again.");
     }
   };
 
@@ -426,19 +451,27 @@ export default function Home() {
         onSessionDeleted={refreshSessions}
         onRequestDeleteSession={setPendingDeleteSessionId}
         onSelectArtifact={handleArtifactSelect}
+        onRequestDeleteArtifact={requestDeleteArtifact}
         isBackendAvailable={isBackendAvailable}
       />
 
       <div className="app-workspace">
         {pendingDeleteSessionId && (
-          <div className="delete-confirm-card">
-            <h3>Delete conversation?</h3>
-            <p>This will remove the conversation and its saved session data from the workspace.</p>
-            <div className="delete-confirm-actions">
-              <button className="session-menu-item" onClick={() => setPendingDeleteSessionId(null)}>Cancel</button>
-              <button className="session-menu-item danger" onClick={handleDeleteSession}>Delete</button>
-            </div>
-          </div>
+          <DeleteConfirm
+            title="Delete conversation?"
+            message="This will remove the conversation and its saved session data from the workspace."
+            onCancel={() => setPendingDeleteSessionId(null)}
+            onConfirm={handleDeleteSession}
+          />
+        )}
+        {pendingDeleteArtifact && (
+          <DeleteConfirm
+            title="Delete file?"
+            message={`This permanently deletes ${pendingDeleteArtifact.filename || "the file"} from the workspace folder.`}
+            error={artifactDeleteError}
+            onCancel={() => requestDeleteArtifact(null)}
+            onConfirm={handleDeleteArtifact}
+          />
         )}
 
         {/* Restore Canvas Button */}

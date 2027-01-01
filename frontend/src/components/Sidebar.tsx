@@ -19,6 +19,7 @@ interface SidebarProps {
   onSessionDeleted?: () => void;
   onRequestDeleteSession?: (sessionId: string) => void;
   onSelectArtifact?: (artifact: Artifact) => void;
+  onRequestDeleteArtifact?: (artifact: Artifact) => void;
   isBackendAvailable?: boolean;
 }
 
@@ -31,6 +32,7 @@ export default function Sidebar({
   onSessionDeleted,
   onRequestDeleteSession,
   onSelectArtifact,
+  onRequestDeleteArtifact,
   isBackendAvailable = true,
 }: SidebarProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -92,15 +94,41 @@ export default function Sidebar({
                 onClick={() => onSelectArtifact?.(artifact)}
                 style={{ cursor: "pointer" }}
               >
-                <div className="nav-icon-label">
+                <div className="nav-icon-label" style={{ flex: 1, minWidth: 0 }} title={artifactName}>
                   <span>📄</span>
                   <span>{artifactName}</span>
                 </div>
-                {artifact.kind && (
-                  <div className="nav-meta" style={{ textTransform: "capitalize" }}>
-                    {artifact.kind}
-                  </div>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {artifact.kind && (
+                    <div className="nav-meta" style={{ textTransform: "capitalize" }}>
+                      {artifact.kind}
+                    </div>
+                  )}
+                  {artifact.id && (
+                    <div className="session-menu-wrapper" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        className="session-menu-btn"
+                        onClick={() => setOpenMenuId(openMenuId === artifact.id ? null : artifact.id!)}
+                        aria-label={`File options for ${artifactName}`}
+                      >
+                        ⋯
+                      </button>
+                      {openMenuId === artifact.id && (
+                        <div className="session-menu">
+                          <button
+                            className="session-menu-item danger"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              onRequestDeleteArtifact?.(artifact);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })

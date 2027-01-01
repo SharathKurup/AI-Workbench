@@ -27,8 +27,12 @@ export interface RequestInfo extends ReplyStats {
 /** Response of GET /status. */
 export interface BackendStatus {
   model: string;
-  context_size: number;
-  ollama: { running: boolean; loaded: boolean };
+  provider: {
+    name: string; // "Ollama", or the address of the service
+    available: boolean;
+    loaded: boolean | null; // null when the service does not say
+    problem: string | null;
+  };
   current: RequestInfo | null;
   recent: RequestInfo[];
 }

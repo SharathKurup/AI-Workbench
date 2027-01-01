@@ -23,12 +23,17 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 from datetime import datetime, UTC
 import json
+import threading
 from constants import config
 from log_config import writelog
 from .tools import Tool
 from file_handler import FileHandler
 
 WORKSPACE_ROOT = Path(config.WORKSPACE_DIR)
+
+# A file can be deleted from the browser while the model saves another one. Hold
+# this while changing the index, so neither change is lost.
+_index_lock = threading.Lock()
 
 ALLOWED_FOLDERS = {
     "sessions",
@@ -306,6 +311,26 @@ def read_artifact(artifact_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def delete_artifact(artifact_id: str) -> bool:
+    """Delete a saved file and its index entry. Returns False if the ID is unknown.
+
+    Only the ID comes from the client. The path is built from the index and
+    checked, so nothing outside the saved files can be deleted.
+    """
+    with _index_lock:
+        entries = _read_artifact_index()
+        entry = next((e for e in entries if e.get("id") == artifact_id), None)
+        if entry is None:
+            return False
+        _validate_folder(entry["folder"])
+        # A file that is already gone still leaves an entry to remove.
+        FileHandler().delete(_build_target_path(entry["folder"], entry["filename"]))
+        entries.remove(entry)
+        _write_artifact_index(entries)
+    writelog(f"Artifact deleted | id={artifact_id} | file={entry['filename']}", "info")
+    return True
+
+
 def save_artifact(
     kind: Optional[str],
     filename: str,
@@ -322,30 +347,31 @@ def save_artifact(
     if not result.get("success"):
         return result
 
-    entries = _read_artifact_index()
-    # Saving the same file again updates its entry instead of adding a duplicate.
-    previous = next(
-        (e for e in entries if e.get("folder") == target_folder and e.get("filename") == result["filename"]),
-        None,
-    )
-    now = datetime.now(UTC)
-    entry = {
-        "id": previous["id"] if previous else f"artifact-{now.strftime('%Y%m%d%H%M%S%f')}",
-        "kind": resolved_kind,
-        "folder": target_folder,
-        "filename": result["filename"],
-        "path": result["path"],
-        "name": result["filename"],
-        "created_at": previous["created_at"] if previous else now.isoformat(),
-        "updated_at": now.isoformat(),
-    }
-    if metadata:
-        entry.update(metadata)
+    with _index_lock:
+        entries = _read_artifact_index()
+        # Saving the same file again updates its entry instead of adding a duplicate.
+        previous = next(
+            (e for e in entries if e.get("folder") == target_folder and e.get("filename") == result["filename"]),
+            None,
+        )
+        now = datetime.now(UTC)
+        entry = {
+            "id": previous["id"] if previous else f"artifact-{now.strftime('%Y%m%d%H%M%S%f')}",
+            "kind": resolved_kind,
+            "folder": target_folder,
+            "filename": result["filename"],
+            "path": result["path"],
+            "name": result["filename"],
+            "created_at": previous["created_at"] if previous else now.isoformat(),
+            "updated_at": now.isoformat(),
+        }
+        if metadata:
+            entry.update(metadata)
 
-    if previous:
-        entries.remove(previous)
-    entries.append(entry)
-    _write_artifact_index(entries)
+        if previous:
+            entries.remove(previous)
+        entries.append(entry)
+        _write_artifact_index(entries)
     result["kind"] = resolved_kind
     result["artifact_id"] = entry["id"]
     return result

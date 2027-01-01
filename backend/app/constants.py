@@ -1,3 +1,4 @@
+import json
 import os
 from dotenv import load_dotenv
 load_dotenv()
@@ -5,6 +6,13 @@ load_dotenv()
 def _list(value: str) -> list[str]:
     """Split a comma-separated value. Browsers send origins without a final slash."""
     return [item.strip().rstrip("/") for item in value.split(",") if item.strip()]
+
+def _json(value: str):
+    """Parse JSON. Returns None if it is not valid, which is reported at startup."""
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
 
 class config:
     # Where this server runs, who may call it and where it keeps its data.
@@ -14,7 +22,17 @@ class config:
     FRONTEND_ORIGINS = _list(os.getenv("FRONTEND_ORIGINS") or "http://localhost:3000,http://127.0.0.1:3000")
     WORKSPACE_DIR = os.getenv("WORKSPACE_DIR") or "workspace"
 
+    # The model and the service it runs on. The LLM_* settings below LLM_PROVIDER
+    # apply only to "openai_compatible", and the OLLAMA_* settings only to "ollama".
     MODEL_NAME = os.getenv("MODEL_NAME")
+    LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "ollama").strip().lower()
+    LLM_BASE_URL = os.getenv("LLM_BASE_URL")
+    LLM_API_KEY = os.getenv("LLM_API_KEY")
+    LLM_SUPPORTS_TOOLS = (os.getenv("LLM_SUPPORTS_TOOLS") or "true").lower() == "true"
+    LLM_EXTRA_BODY = _json(os.getenv("LLM_EXTRA_BODY") or "{}")
+    NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX") or "8192")
+    OLLAMA_THINK = os.getenv("OLLAMA_THINK", "false").lower() == "true"
+
     TOMORROW_API_KEY = os.getenv("TOMORROW_API_KEY")
     TOMORROW_BASE_URL = os.getenv("TOMORROW_BASE_URL")
     SEARXNG_BASE_URL = os.getenv("SEARXNG_BASE_URL")
@@ -23,8 +41,6 @@ class config:
     TTS_VOICE = os.getenv("TTS_VOICE")
     TTS_URL = os.getenv("TTS_URL")
     IS_TTS_FORMATTING = os.getenv("IS_TTS_FORMATTING", "False").lower() == "true"
-    NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX") or "8192")
-    OLLAMA_THINK = os.getenv("OLLAMA_THINK", "false").lower() == "true"
     SEARXNG = os.getenv("SEARXNG_BASE_URL")
 
     @staticmethod

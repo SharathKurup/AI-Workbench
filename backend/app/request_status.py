@@ -40,6 +40,8 @@ class RequestStatus:
         self._tools = []
         self._model = None
         self._tokens = 0  # exact, from finished model calls
+        # Only calls with a known writing time count towards the speed.
+        self._timed_tokens = 0
         self._generation_seconds = 0.0
         self._live_tokens = 0  # counted so far in the running model call
         self._last_token_event = 0.0
@@ -80,10 +82,16 @@ class RequestStatus:
             self._raw += text
             self._show(visible_so_far(self._raw, config.IS_TTS_FORMATTING))
 
-    def model_finished(self, tokens: int | None, seconds: float):
-        """Replace the live count with the exact totals reported by the provider."""
-        self._tokens += tokens or self._live_tokens
-        self._generation_seconds += seconds
+    def model_finished(self, tokens: int | None, seconds: float | None):
+        """Replace the live count with the exact totals reported by the provider.
+
+        `seconds` is the time spent writing, or None if the provider cannot tell.
+        """
+        tokens = tokens or self._live_tokens
+        self._tokens += tokens
+        if seconds:
+            self._timed_tokens += tokens
+            self._generation_seconds += seconds
         self._live_tokens = 0
         self._on_event({"type": "tokens", "count": self._tokens})
 
@@ -107,7 +115,7 @@ class RequestStatus:
     def stats(self) -> dict:
         end = self._finished or time.monotonic()
         tokens = self._tokens + self._live_tokens
-        speed = self._tokens / self._generation_seconds if self._generation_seconds else None
+        speed = self._timed_tokens / self._generation_seconds if self._generation_seconds else None
         return {
             "model": self._model,  # None when the answer did not need the model
             "seconds": round(end - self._started, 1),

@@ -16,14 +16,22 @@ function describe(status: BackendStatus | null, isBackendAvailable: boolean, isW
   if (!isBackendAvailable) {
     return { label: "⚠️ Backend Unavailable", hint: "Start the backend server to continue.", isError: true };
   }
-  if (!status) return { label: "Checking Ollama...", hint: "", isError: false };
-  if (!status.ollama.running) {
-    return { label: "⚠️ Ollama is not running", hint: "Start Ollama to get answers.", isError: true };
+  if (!status) return { label: "Checking the model...", hint: "", isError: false };
+  const { provider } = status;
+  if (!provider.available) {
+    return { label: `⚠️ ${provider.name} Unavailable`, hint: provider.problem ?? "", isError: true };
   }
   if (isWorking || status.current) {
     return { label: `${status.model} · Working`, hint: "The model is working on a request.", isError: false };
   }
-  if (status.ollama.loaded) {
+  if (provider.loaded === null) {
+    return {
+      label: `${status.model} · Connected`,
+      hint: `Your messages are sent to ${provider.name}.`,
+      isError: false,
+    };
+  }
+  if (provider.loaded) {
     return { label: `${status.model} · Ready`, hint: "The model is in memory and ready.", isError: false };
   }
   return {

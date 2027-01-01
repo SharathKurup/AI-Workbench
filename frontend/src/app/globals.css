@@ -187,6 +187,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
   color: var(--text-secondary);
@@ -210,6 +211,10 @@ body {
   gap: 10px;
   overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nav-icon-label span:last-child {
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 .nav-meta {
@@ -300,6 +305,14 @@ body {
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.4;
+}
+
+.delete-confirm-card p {
+  overflow-wrap: anywhere;
+}
+
+.delete-confirm-card .delete-confirm-error {
+  color: #ff7b7b;
 }
 
 .delete-confirm-actions {

@@ -1,19 +1,29 @@
 # AI Workbench
 
-A self-hosted AI chat application that runs on local [Ollama](https://ollama.com) models. The assistant can call tools (weather, news, web search and more), save the files it creates, and optionally speak its answers.
+A self-hosted AI chat application that runs on local [Ollama](https://ollama.com) models, or on any OpenAI-compatible service. The assistant can call tools, save the files it creates, and optionally speak its answers.
 
-- **Frontend:** Next.js 16, React 19, TypeScript
-- **Backend:** Python, FastAPI
-- **Model provider:** Ollama
-- **Storage:** local files (no database needed)
+It is also a learning project. The chat loop, tool calling and streaming are written in plain Python, without an agent framework, so you can read how a generative AI application works. Start with [How it works](#how-it-works).
 
-## How it fits together
+## Features
+
+- **Chat** with saved conversations. Answers appear as they are written.
+- **Tools** for weather, news, web search, time, places and saving files. The model decides when to use them.
+- **Saved files** such as HTML pages and notes, with a safe preview beside the chat.
+- **Live status:** the current step, time taken, tokens and speed, for each answer and in a status panel.
+- **Spoken answers**, which you can switch off.
+- **Your choice of model:** local by default, with other services set up in one file.
+
+**Built with:** Next.js 16, React 19 and TypeScript; Python and FastAPI. Everything is stored in local files, so no database is needed.
+
+**Contents:** [Setup](#setup) · [Run](#run-the-application) · [Optional services](#optional-services) · [How it works](#how-it-works) · [Extending it](#extending-it) · [API](#api-endpoints) · [Limits](#known-limits) · [Troubleshooting](#troubleshooting)
+
+## What runs where
 
 | Part | Port | Required? | Purpose |
 |---|---|---|---|
 | Frontend | 3000 | Yes | Chat interface |
 | Backend | 8000 | Yes | API, tool execution, sessions |
-| Ollama | 11434 | Yes | Runs the language model |
+| Ollama | 11434 | Yes, unless you use another model service | Runs the language model |
 | SearXNG | 8080 | Optional | Web search tool |
 | Kitten TTS Server | 8005 | Optional | Spoken answers |
 | Tomorrow.io | - | Optional | Weather tool (needs an API key) |
@@ -83,6 +93,13 @@ MODEL_NAME=gemma4:e4b
 # OLLAMA_NUM_CTX=
 # OLLAMA_THINK=
 
+# Another model service instead of Ollama (optional)
+# LLM_PROVIDER=openai_compatible
+# LLM_BASE_URL=
+# LLM_API_KEY=
+# LLM_SUPPORTS_TOOLS=
+# LLM_EXTRA_BODY=
+
 # Weather
 TOMORROW_API_KEY=
 TOMORROW_BASE_URL=
@@ -109,7 +126,7 @@ IS_TTS_FORMATTING=
 
 | Property | Must be present? | Description |
 |---|---|---|
-| `MODEL_NAME` | Yes, with a value | Name of the Ollama model you pulled, including its tag, such as `gemma4:e4b` |
+| `MODEL_NAME` | Yes, with a value | Name of the model. For Ollama, include the tag, such as `gemma4:e4b` |
 | `TOMORROW_API_KEY` | Yes, may be blank | API key from [Tomorrow.io](https://www.tomorrow.io/weather-api/) |
 | `TOMORROW_BASE_URL` | Yes, may be blank | Full URL of the Tomorrow.io v4 weather forecast endpoint |
 | `NEWS_API_KEY` | Yes, may be blank | API key from [NewsAPI](https://newsapi.org/) |
@@ -120,6 +137,11 @@ IS_TTS_FORMATTING=
 | `IS_TTS_FORMATTING` | No | `true` to have chat answers spoken, otherwise `false` (default) |
 | `OLLAMA_NUM_CTX` | No | Context window size, a whole number (default `8192`) |
 | `OLLAMA_THINK` | No | `true` to enable thinking on models that support it (default `false`) |
+| `LLM_PROVIDER` | No | `ollama` (default) or `openai_compatible` |
+| `LLM_BASE_URL` | For `openai_compatible` | Address of the service, usually ending in `/v1` |
+| `LLM_API_KEY` | No | API key of the service. Leave blank for a local server without one |
+| `LLM_SUPPORTS_TOOLS` | No | `false` if the model cannot call tools (default `true`) |
+| `LLM_EXTRA_BODY` | No | Extra request fields for the service, as a JSON object on one line |
 | `BACKEND_HOST` | No | Address the backend listens on (default `127.0.0.1`, this computer only) |
 | `BACKEND_PORT` | No | Port the backend listens on (default `8000`) |
 | `FRONTEND_ORIGINS` | No | Addresses the interface is opened from, separated by commas (default `http://localhost:3000,http://127.0.0.1:3000`) |
@@ -129,6 +151,22 @@ IS_TTS_FORMATTING=
 - **Not using a service?** Keep its property in the file and leave the value blank. The backend refuses to start if one of the "Yes" properties is missing altogether. A tool with blank settings simply fails when it is used.
 
 > **Never commit `.env`.** It holds your API keys. The repository's `.gitignore` already excludes it.
+
+#### Using another model service
+
+By default everything runs on your computer with Ollama. You can instead use any service with an OpenAI-compatible "chat completions" API, such as OpenAI, DeepSeek, OpenRouter, LM Studio or vLLM:
+
+```dotenv
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=
+MODEL_NAME=
+```
+
+- **Privacy:** with an online service, your messages, the conversation so far and all tool results are sent to that company, and it may charge you for them.
+- **Ollama is not needed** in this mode. The `OLLAMA_*` properties have no effect.
+- **DeepSeek:** turn thinking off with `LLM_EXTRA_BODY={"thinking": {"type": "disabled"}}`. With thinking on, its API expects earlier thinking to be sent back, which this app does not store.
+- **Models served by Ollama** work best with `LLM_PROVIDER=ollama`, which can also set the context size.
 
 ### 5. Install the frontend
 
@@ -222,6 +260,103 @@ Restart the backend after any change to `.env`.
 
 The **Research** workflow in the interface is a placeholder and does not perform research yet.
 
+## How it works
+
+```mermaid
+flowchart LR
+    Browser["Browser<br/>Next.js"] -- "message" --> API["Backend<br/>FastAPI"]
+    API -- "live events" --> Browser
+    API --> Loop["Chat loop"]
+    Loop <--> Provider["Provider<br/>Ollama or OpenAI-compatible"]
+    Loop <--> Tools["Tools<br/>search, news, weather, files"]
+    Loop --> Files[("workspace/<br/>chats and saved files")]
+    API <--> TTS["TTS server<br/>optional"]
+```
+
+### What happens when you send a message
+
+1. The browser sends your message to `/chat/stream`.
+2. The backend loads the conversation from disk and adds your message.
+3. `chat_loop` in `main.py` sends the conversation and a description of each tool to the model.
+4. If the model asks for a tool, the backend runs it, adds the result to the conversation and asks the model again. This repeats for up to 5 rounds.
+5. When the model answers without asking for a tool, that is the final answer. It is checked, saved and shown.
+6. If speech is on, the spoken version is turned into audio and sent last.
+
+A model only ever produces text. It cannot search or save anything itself: it *asks* for a tool, and ordinary code does the work. This loop is what people usually call an "agent".
+
+### Tool calling
+
+- **Native:** models that support tools receive the tool descriptions separately and return structured calls.
+- **Text:** for other models, the tools are described in the system prompt and the model writes `<call:name argument="value"/>`, which the backend reads.
+
+The backend picks the mode at startup.
+
+### Model providers
+
+The chat loop does not know which service it is using. It works with two small classes, `Reply` and `ToolCall`, and a provider translates them to and from one API. `providers/ollama.py` uses Ollama's own API, which allows setting the context size and checking what a model supports. `providers/openai_compatible.py` covers every service with the OpenAI format.
+
+### Streaming
+
+The chat loop runs in its own thread and reports each step to a `RequestStatus` object. The reports reach the browser as server-sent events:
+
+| Event | Meaning |
+|---|---|
+| `step` | The current step has changed, such as "Searching the web" |
+| `tokens` | How much the model has written so far |
+| `text` | The next piece of the answer |
+| `replace` | New text for the whole answer, after a check changed it |
+| `summary` | Time, tokens, speed and tools used |
+| `error` | The request failed |
+| `done` | Finished, with the audio if there is any |
+
+The status panel uses the same object, but asks `/status` at intervals instead.
+
+### Working around small models
+
+Local models make mistakes that larger ones rarely do. A prompt makes good behavior more likely, but only code can guarantee it, so some things are handled in code:
+
+| Problem | What the app does |
+|---|---|
+| Says a file was saved without saving it | Detects the claim and asks for a real tool call |
+| Writes a tool call as plain text | Hides it and asks for a real one |
+| Invents the current time | Answers simple time questions without the model |
+| Searches for the same thing repeatedly | Returns the earlier result |
+| Receives unrelated search results | Drops results that share too few words with the search, then tries news |
+| Returns an empty answer | Asks once more, then says so |
+
+### Where data is stored
+
+Everything is inside `backend/workspace/`, which Git ignores:
+
+- `sessions/`: one JSON file per conversation, plus `metadata.json` for the list
+- `notes/`, `dashboards/`, `exports/`: files the assistant saved
+- `artifacts.json`: the list of saved files
+
+Deleting a conversation or a file in the interface removes it from this folder.
+
+### Safety
+
+- Generated pages are previewed in a sandboxed frame that cannot reach the app or make network requests.
+- Session and file IDs are checked, so a request cannot read or delete files outside the workspace.
+- The backend accepts connections only from your own computer by default.
+
+### What leaves your computer
+
+With Ollama, the conversation stays on your computer, but tools need the internet. Search words go to the engines enabled in SearXNG, news topics to NewsAPI, and place names to Tomorrow.io and OpenStreetMap. With an online model service, whole conversations are sent to that service.
+
+## Extending it
+
+**Add a tool**
+
+1. Create `backend/app/tools/<name>.py` with an `async` function that takes a dict of arguments, and a `Tool` object that describes it.
+2. Add both to `TOOL_REGISTRY` in `tools/registry.py`.
+
+The description matters most: it is what the model reads to decide when to use the tool.
+
+**Add a model provider**
+
+A service with the OpenAI format needs only settings in `.env`. For another format, write a class with the methods in `providers/base.py` and add it to `PROVIDERS` in `providers/__init__.py`.
+
 ## API endpoints
 
 | Method | Path | Purpose |
@@ -229,13 +364,14 @@ The **Research** workflow in the interface is a placeholder and does not perform
 | GET | `/health` | Health check |
 | POST | `/chat` | Send a message and get the full reply |
 | POST | `/chat/stream` | Send a message and stream the reply. Set `audio` to `false` to skip speech |
-| GET | `/status` | Ollama's state, the request in progress and the last 10 requests |
+| GET | `/status` | The model service's state, the request in progress and the last 10 requests |
 | POST | `/research` | Research workflow (placeholder) |
 | GET | `/sessions` | List saved sessions |
 | POST | `/sessions/delete` | Delete a session |
 | GET | `/history?session_id=...` | Messages in a session |
 | GET | `/artifacts` | List saved files |
 | GET | `/artifacts/{artifact_id}` | Read one saved file with its content |
+| DELETE | `/artifacts/{artifact_id}` | Delete one saved file |
 | POST | `/artifacts/save` | Save a file |
 | POST | `/tts` | Convert text to speech |
 
@@ -245,9 +381,12 @@ The **Research** workflow in the interface is a placeholder and does not perform
 AI-Workbench/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py             # API entry point and chat loop
+│   │   ├── main.py             # API endpoints and the chat loop
 │   │   ├── constants.py        # Reads settings from .env
-│   │   ├── ollama_config.py    # Starts Ollama and checks model support
+│   │   ├── providers/          # Ollama and OpenAI-compatible services
+│   │   ├── request_status.py   # Live status of each request
+│   │   ├── tool_executor.py    # Runs tool calls
+│   │   ├── parser.py           # Finds tool calls and false claims in text
 │   │   ├── session_manager.py  # Saves chat sessions
 │   │   ├── tts.py              # Text-to-speech
 │   │   ├── prompts/            # System prompts
@@ -257,9 +396,18 @@ AI-Workbench/
 │   └── workspace/              # Created at runtime: sessions and saved files
 └── frontend/
     ├── src/app/                # Main page, layout and styles
-    ├── src/components/         # Sidebar and artifacts panel
+    ├── src/components/         # Sidebar, file preview and status panel
+    ├── src/config.ts           # Backend address and endpoint paths
     └── package.json
 ```
+
+## Known limits
+
+- **No login.** Anyone who can reach the backend can read and delete every chat.
+- **Long conversations** are sent in full each time. Once they pass the model's context size, it loses track of earlier messages.
+- **No live token count while a file is written** with Ollama, which sends a tool call only when it is complete.
+- **Facts can be wrong.** Small models make mistakes even with search results, so check anything important.
+- **The Research workflow** is a placeholder.
 
 ## Troubleshooting
 
@@ -267,11 +415,12 @@ AI-Workbench/
 |---|---|
 | `Missing required environment variables` | Add the listed properties to `backend/.env`. Values for unused services may be blank. |
 | `No module named ...` | Activate the virtual environment and run `pip install -r requirements.txt` again. |
-| `invalid literal for int()` at startup | `OLLAMA_NUM_CTX` is blank or not a number. |
-| `Failed to start Ollama server` | Check that `ollama --version` works, or run `ollama serve` yourself first. |
+| `invalid literal for int()` at startup | `OLLAMA_NUM_CTX` or `BACKEND_PORT` is not a number. |
+| `Ollama was not found` or `Ollama did not start` | Check that `ollama --version` works, or run `ollama serve` yourself first. |
 | Model not found | Compare `MODEL_NAME` with the output of `ollama list`. |
-| "Cannot connect to backend server" in the interface | Check that the backend is running on port 8000. The frontend uses this address directly. |
-| Requests blocked by CORS | Open the frontend on port 3000 through `localhost` or `127.0.0.1`. Other origins must be added to `origins` in `backend/app/main.py`. |
+| "Cannot connect to backend server" in the interface | Check that the backend is running, and that `NEXT_PUBLIC_API_URL` matches its address if you changed it. |
+| Requests blocked by CORS | Add the address you open the interface from to `FRONTEND_ORIGINS`. |
+| Web search finds nothing | Search engines may be blocking SearXNG. Update it, or enable other engines in its `settings.yml`. |
 | Web search returns a 403 error | Enable the `json` format in SearXNG's `settings.yml`. |
 | Old sessions are missing | Start the backend from `backend/`. The `workspace/` folder is created in the directory you start it from. |
 

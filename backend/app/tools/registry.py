@@ -25,8 +25,8 @@ TOOL_REGISTRY = {
 TOOLS = [tool for _, tool in TOOL_REGISTRY.values()]
 
 
-def get_ollama_tools():
-    """Convert Tool objects to Ollama-compatible tool definitions"""
+def get_tool_schemas():
+    """Describe the tools for the model. Ollama and OpenAI use the same format."""
     return [
         {
             "type": "function",
